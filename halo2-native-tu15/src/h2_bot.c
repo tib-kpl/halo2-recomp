@@ -8125,6 +8125,10 @@ static int s_botname_n, s_bot_profiles_at_start = -1;
 static int bot_profiles_ensure(void)
 {
     const char *const *names = s_bot_builtin;
+    /* H2_NO_BOT_PROFILES=1 (env.txt on Android): no bot profiles are made, so Choose Profile lists only the player's own
+     * (adding bots with Y then needs them; the profiles come back when this is removed) */
+    fprintf(stderr, "[BOT] profiles: H2_NO_BOT_PROFILES=%s\n", getenv("H2_NO_BOT_PROFILES") ? getenv("H2_NO_BOT_PROFILES") : "(unset)");
+    if (getenv("H2_NO_BOT_PROFILES") && getenv("H2_NO_BOT_PROFILES")[0] == '1') return 0;
     char dir[MAX_PATH], pat[MAX_PATH], tmpl[MAX_PATH] = "", used[BOT_PROFILES][17];
     WIN32_FIND_DATAA fd;
     HANDLE fh;

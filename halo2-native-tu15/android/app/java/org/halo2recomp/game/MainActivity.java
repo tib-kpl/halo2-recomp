@@ -29,6 +29,7 @@ public class MainActivity extends SDLActivity {
     private static int sLangStart = -1, sLangAsked = -1;
     private SettingsMenu mMenu;
     private TextView mFps;
+    private static boolean sDriverOk;   /* frames have been shown: a custom Vulkan driver works (VulkanDriver.started) */
     private TouchPad mTouch;
     private TouchEditor mEditor;        /* Edit touch controls, while it is open */
     private int mFpsFrames;
@@ -79,6 +80,9 @@ public class MainActivity extends SDLActivity {
                     break;
                 }
         }
+        try { android.system.Os.setenv("H2_NATIVE_LIB_DIR", getApplicationInfo().nativeLibraryDir, true); }   /* libadrenotools hooks (vk_dyn.c) */
+        catch (android.system.ErrnoException e) { }
+        new java.io.File(getFilesDir(), "vkdrivers").mkdirs();
         super.onCreate(state);
         sSelf = this;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);   /* no screen-off mid-match */
@@ -320,6 +324,7 @@ public class MainActivity extends SDLActivity {
                 int on, frames;
                 try { on = nativeSettingValue("show_fps"); frames = nativeFrameCount(); }
                 catch (Throwable t) { on = 0; frames = 0; }
+                if (frames > 60 && !sDriverOk) { sDriverOk = true; VulkanDriver.started(MainActivity.this); }
                 long now = android.os.SystemClock.uptimeMillis();
                 if (on == 1) {
                     if (mFpsAt != 0 && now > mFpsAt) {
@@ -375,6 +380,54 @@ public class MainActivity extends SDLActivity {
 
     /* The menu closed with a new language: "RESTART GAME" (the PC's F1 menu asks the same, overlay.c open_restart).
      * YES ends the game as Quit game does and RestartActivity (its own process) opens the app again. */
+    static final int REQ_DRIVER = 0x7644;
+
+    /* Settings > Vulkan driver > Import: the system file picker; the driver is copied in the background and takes
+     * effect at the next start */
+    void pickVulkanDriver() {
+        android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        try { startActivityForResult(i, REQ_DRIVER); }
+        catch (Exception e) { android.widget.Toast.makeText(this, "No file picker", android.widget.Toast.LENGTH_LONG).show(); }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, android.content.Intent data) {
+        if (req != REQ_DRIVER) { super.onActivityResult(req, res, data); return; }
+        if (res != RESULT_OK || data == null || data.getData() == null) return;
+        final android.net.Uri uri = data.getData();
+        new Thread(() -> {
+            String err = null, name = null;
+            try { name = VulkanDriver.importFrom(this, uri); }
+            catch (Exception e) { err = e.getMessage() == null ? e.toString() : e.getMessage(); }
+            final String n = name, er = err;
+            runOnUiThread(() -> {
+                if (er != null) { android.widget.Toast.makeText(this, er, android.widget.Toast.LENGTH_LONG).show(); return; }
+                restartDialog(tr("Vulkan driver") + ": " + n + "\n" + tr("Restart Halo 2 now to use it?"));
+            });
+        }, "vk-driver-import").start();
+    }
+
+    /* restarts the game (as the language change does) once the player says YES */
+    void restartDialog(String message) {
+        android.app.AlertDialog d = dialog(this)
+                .setTitle(tr("RESTART GAME"))
+                .setMessage(message)
+                .setPositiveButton(tr("YES"), (x, w) -> {
+                    android.content.Intent i = new android.content.Intent(this, RestartActivity.class);
+                    i.putExtra(RestartActivity.EXTRA_PID, android.os.Process.myPid());
+                    i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(i);
+                    nativeQuitGame();
+                })
+                .setNegativeButton(tr("NO"), null)
+                .create();
+        d.show();
+        if (d.getButton(android.app.AlertDialog.BUTTON_POSITIVE) != null)
+            d.getButton(android.app.AlertDialog.BUTTON_POSITIVE).requestFocus();
+    }
+
     private void askRestart() {
         int lang;
         try { lang = nativeSettingValue("language"); } catch (Throwable t) { return; }

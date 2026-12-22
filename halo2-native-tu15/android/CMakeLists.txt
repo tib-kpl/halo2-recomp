@@ -204,13 +204,30 @@ static const unsigned long long TP_BYTES[TP_PARTS] = { ${_tp_bytes}};
     set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/app_texpack.c PROPERTIES
         INCLUDE_DIRECTORIES "${LZMA_DIR};${CMAKE_BINARY_DIR}/generated")
     h2_embed(main ${H2_ROOT})
+    # H2_ADRENOTOOLS: a libadrenotools source tree (git clone --recursive https://github.com/bylaws/libadrenotools): the app
+    # then loads Vulkan through function pointers (vk_dyn.c) so that a custom GPU driver (Turnip...) imported in the menu
+    # can replace the system's. Its hook libraries go in the APK beside libmain.so (ci/local_build.sh).
+    set(H2_ADRENOTOOLS "" CACHE PATH "libadrenotools source tree (with lib/linkernsbypass)")
+    set(H2_VK_LIB vulkan)
+    if(H2_ADRENOTOOLS)
+        add_subdirectory(${H2_ADRENOTOOLS} adrenotools)
+        set(H2_VK_LIB adrenotools)
+        target_sources(main PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/vk_dyn.c)
+        foreach(_t main h2_vk)
+            target_compile_definitions(${_t} PRIVATE VK_NO_PROTOTYPES=1 H2_VK_DYNAMIC=1)
+            target_compile_options(${_t} PRIVATE "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/vk_dyn.h")
+        endforeach()
+        target_include_directories(main PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+        target_include_directories(h2_vk PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+        add_dependencies(main hook_impl main_hook file_redirect_hook gsl_alloc_hook)
+    endif()
     target_include_directories(main BEFORE PRIVATE ${H2_SERVER}/compat)
     target_include_directories(main PRIVATE ${H2_ROOT}/src ${H2_RECOMP_DIR} ${XBOXRECOMP_DIR}/include ${XBOXRECOMP_DIR}/src
         ${XBOXRECOMP_DIR}/src/kernel ${H2_SERVER} ${H2_OPENSSL}/include ${H2_SDL2}/include/SDL2)
     target_compile_definitions(main PRIVATE H2_LINUX_SERVER=1 H2_ANDROID=1 H2_VULKAN=1 H2_APP=1)
     target_compile_options(main PRIVATE -Wno-deprecated-declarations -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-pointer-sign)
     target_link_libraries(main PRIVATE xboxrecomp OpenSSL::Crypto ${H2_SDL2}/lib/libSDL2.a
-        ${H2_SHADERC}/obj/local/arm64-v8a/libshaderc_combined.a vulkan android log m dl GLESv2 EGL OpenSLES c++_static c++abi)
+        ${H2_SHADERC}/obj/local/arm64-v8a/libshaderc_combined.a ${H2_VK_LIB} android log m dl GLESv2 EGL OpenSLES c++_static c++abi)
     target_link_options(main PRIVATE -Wl,--no-dependent-libraries -Wl,--no-undefined)
     # libh2setup.so: the first-run setup (SetupActivity.java, app_setup.c) runs the PC importers in-process: the game
     # files from the player's disc image, the Map Pack's maps from its disc (installer/, on installer/posix)

@@ -46,7 +46,7 @@ final class SettingsMenu extends Dialog {
     private static final String[] PAGES = { "Display", "Game", "Controls", "Online" };
     /* each page's rows in order; a setting that is on none of them goes to Game */
     private static final String[][] ROWS = {
-        { "resolution", "frame_rate", "show_fps", "hires_textures", "texture_pack" },
+        { "resolution", "frame_rate", "show_fps", "hires_textures", "texture_pack", "vulkan_driver" },
         { "fov", "center_crosshair", "motion_blur", "cutscene_fill", "language", "bot" },
         { "button_prompts", "touch_controls", "touch_layout", "touch_opacity", "touch_size", "touch_look", "touch_double_tap" },
         { "public_server", "server_address" },
@@ -238,6 +238,10 @@ final class SettingsMenu extends Dialog {
         addAction("texture_pack", "Hi-res texture pack",
                 "Downloads the hi-res texture pack from GitHub (the PC's pack, made smaller for this device as it "
                 + "unpacks; about 1.7 GB once installed). You can keep playing; it resumes if stopped.");
+        addAction("vulkan_driver", "Vulkan driver",
+                "Draw with a custom GPU driver (Turnip and the like: a .zip made for AdrenoTools, or a .so) instead of the "
+                + "system one. Adreno GPUs only. It takes effect when the game restarts; a driver that cannot start is "
+                + "dropped by itself and the system one comes back.");
         ArrayList<Row> sorted = new ArrayList<>();
         for (int p = 0; p < ROWS.length; p++)
             for (String key : ROWS[p])
@@ -476,6 +480,11 @@ final class SettingsMenu extends Dialog {
     private static String shortText(Row r) { return r.key.equals("fov") ? r.value + "\u00B0" : valueText(r); }
 
     private String actionText(Row r) {
+        if (r.key.equals("vulkan_driver")) {
+            if (VulkanDriver.failed(getContext())) return tr("Failed to start: system driver");
+            String n = VulkanDriver.active(getContext());
+            return n.isEmpty() ? tr("System") : n;
+        }
         if (r.key.equals("texture_pack"))
             return mPackAsk ? tr("Tap again to stop") : TexturePackJob.status();
         if (r.key.equals("server_address")) {
@@ -528,6 +537,7 @@ final class SettingsMenu extends Dialog {
         if (!r.action) { if (!isSlider(r)) step(r, 1); return; }
         if (r.key.equals("server_address")) askServerAddress();
         else if (r.key.equals("touch_layout")) { dismiss(); mAct.openEditor(); }
+        else if (r.key.equals("vulkan_driver")) askVulkanDriver();
         else if (r.key.equals("texture_pack")) {
             if (TexturePackJob.state == TexturePackJob.RUNNING) {
                 if (!mPackAsk) { mPackAsk = true; return; }
@@ -536,6 +546,24 @@ final class SettingsMenu extends Dialog {
             } else if (TexturePackJob.state != TexturePackJob.DONE && !TexturePackJob.installed())
                 TexturePackJob.start();
         }
+    }
+
+    /* Vulkan driver: import one from a file, or go back to the system one */
+    private void askVulkanDriver() {
+        final android.content.Context c = getContext();
+        MainActivity.dialog(c)
+                .setTitle(tr("Vulkan driver"))
+                .setItems(new CharSequence[] { tr("Import a driver (.zip or .so)"), tr("Use the system driver") }, (d, w) -> {
+                    if (w == 0) { dismiss(); mAct.pickVulkanDriver(); }
+                    else {
+                        VulkanDriver.useSystem(c);
+                        refresh();
+                        mAct.restartDialog(tr("The system Vulkan driver is used from the next start.") + "\n"
+                                + tr("Restart Halo 2 now?"));
+                    }
+                })
+                .setNegativeButton(tr("Cancel"), null)
+                .show();
     }
 
     /* the address typed on the on-screen keyboard: OK saves it, Automatic clears it */

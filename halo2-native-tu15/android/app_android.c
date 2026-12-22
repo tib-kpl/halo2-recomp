@@ -202,6 +202,12 @@ int SDL_main(int argc, char **argv)
         setvbuf(stderr, NULL, _IONBF, 0);
     }
     fprintf(stderr, "[APP] install folder %s\n", ext);
+#ifdef H2_VK_DYNAMIC
+    {   /* the Vulkan loader: the system's, or the custom GPU driver chosen in the menu (vk_dyn.c) */
+        int rc = h2_vk_dyn_init(SDL_AndroidGetInternalStoragePath());
+        fprintf(stderr, "[APP] Vulkan loader %s (%d)\n", h2_vk_dyn_driver()[0] ? h2_vk_dyn_driver() : "system", rc);
+    }
+#endif
     {   /* test settings: <install>/env.txt, one NAME=value a line (the app has no command line) */
         char path[1024], line[512];
         FILE *f;
