@@ -1,6 +1,9 @@
 name: Android release
 
-# Every commit on main builds a signed release APK and publishes it as a GitHub release (not a pre-release).
+# Every commit on main builds and verifies a signed release APK (kept as a workflow artifact). Releases are published
+# from a local build (halo2-native-tu15/android/ci/local_build.sh: libmain.so made from the player's own XBE, with this
+# fork's native changes such as the 2x / 4x resolution rows); running this workflow by hand (workflow_dispatch) still
+# publishes the CI APK as a release.
 #
 # libmain.so and libh2setup.so are compiled from the player's own retail default.xbe (src/recomp/gen is
 # git-ignored), which CI cannot have, so they, the title update patches and the shader packs are taken from the
@@ -133,7 +136,16 @@ jobs:
           (cd dist && sha256sum "$out" > "$out.sha256" && sha256sum -c "$out.sha256")
           rm -f "$RUNNER_TEMP/release.p12"
 
+      - name: Keep the APK as an artifact
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: halo2-android-release-apk
+          path: dist/*
+          retention-days: 14
+
       - name: Publish the release
+        if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

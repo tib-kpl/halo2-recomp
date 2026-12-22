@@ -165,7 +165,10 @@ option(H2_APP "build libmain.so for the Android app" OFF)
 if(H2_APP AND H2_SHADERC)
     # the hi-res texture pack the app's installer downloads (app_texpack.c): the PC installers' list,
     # installer/texture_payload.iss, as texture_payload_app.h (narrow strings)
-    file(STRINGS ${H2_ROOT}/installer/texture_payload.iss _tp_lines REGEX "^#define ")
+    # H2_TEXTURE_PAYLOAD: the pack list this app downloads and checks (default: the PC installers'; the local build keeps
+    # revision 4, android/texture_payload_rev4.iss, so the packs installed by the earlier APKs still count as installed)
+    set(H2_TEXTURE_PAYLOAD "${H2_ROOT}/installer/texture_payload.iss" CACHE FILEPATH "texture pack list (an .iss)")
+    file(STRINGS ${H2_TEXTURE_PAYLOAD} _tp_lines REGEX "^#define ")
     foreach(_tp_line IN LISTS _tp_lines)
         if(_tp_line MATCHES "^#define ([A-Za-z0-9]+) (.*)$")
             set(_TP_${CMAKE_MATCH_1} "${CMAKE_MATCH_2}")

@@ -88,7 +88,7 @@ enum { S_RES, S_FPS, S_SHOWFPS, S_HIRES, S_FOV, S_CROSS, S_BLUR, S_CUT, S_BOT, S
  * is the left mouse button, which counts only while mouse aim is on. */
 static Setting s_set[S_ALL] = {
 #ifdef __ANDROID__
-    { "resolution", 0, 0, 1, 1 },
+    { "resolution", 0, 0, 3, 1 },       /* 0 = 1x, 1 = match the display, 2 = 2x, 3 = 4x (this fork) */
 #else
     { "resolution", 1, 0, 9, 1 },       /* the desktop (Steam Deck 1280x800 -> 1.67x): match the display */
 #endif
@@ -240,7 +240,13 @@ static int match_display_x100(void)
     return clampi(h * 100 / 480, 100, 500);    /* a 4K screen: 4.5x */
 #endif
 }
+#ifdef __ANDROID__
+/* 2x and 4x draw more pixels than the screen shows (supersampling: a sharper, smoother picture for a GPU with room to
+ * spare); the automatic resolution (vk_core.c) steps down from them if the GPU falls behind. */
+static int res_x100(int v) { return v == 3 ? 400 : v == 2 ? 200 : v ? match_display_x100() : 100; }
+#else
 static int res_x100(int v) { return v >= 2 ? 100 + (v - 1) * 50 : v ? match_display_x100() : 100; }
+#endif
 
 static void apply(int id, int boot)
 {
@@ -379,7 +385,7 @@ void app_menu_boot(void)
         fclose(f);
     }
     if (getenv("RECOMP_GPU_SCALE") && atof(getenv("RECOMP_GPU_SCALE")) >= 1.0)    /* a test scale, as given */
-        s_set[S_RES].value = atof(getenv("RECOMP_GPU_SCALE")) > 1.0;
+        s_set[S_RES].value = atof(getenv("RECOMP_GPU_SCALE")) > 1.0;   /* (a test value: 1x or match) */
     else {
         char v[16];
         snprintf(v, sizeof v, "%.2f", res_x100(s_set[S_RES].value) / 100.0);

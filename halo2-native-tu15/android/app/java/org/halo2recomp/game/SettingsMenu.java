@@ -122,7 +122,8 @@ final class SettingsMenu extends Dialog {
     private static String help(String key) {
         switch (key) {
         case "resolution": return "How sharp the 3D view is. 1x: the Xbox's own size made wider (fastest). Match display: "
-                + "as sharp as this screen; costs more GPU, and the game steps down by itself if the GPU falls behind.";
+                + "as sharp as this screen; costs more GPU, and the game steps down by itself if the GPU falls behind. 2x and 4x: "
+                + "drawn larger than the screen and scaled down (smoother edges; 4x is very heavy).";
         case "frame_rate": return "30: the game's own rate. 60: twice as many frames, with smooth motion between the "
                 + "game's updates; needs a fast GPU (the resolution steps down by itself if it falls behind).";
         case "hires_textures": return "On: the texture pack's sharper textures (the pack goes in the game's "
@@ -153,7 +154,7 @@ final class SettingsMenu extends Dialog {
 
     private static String valueText(Row r) {
         switch (r.key) {
-        case "resolution": return r.value != 0 ? tr("Match display") : "1x";
+        case "resolution": return r.value == 3 ? "4x" : r.value == 2 ? "2x" : r.value != 0 ? tr("Match display") : "1x";
         case "frame_rate": return r.value != 0 ? "60 fps" : "30 fps";
         case "bot": return r.value != 0 ? tr("Yes") : tr("No");
         case "language": {
