@@ -1,5 +1,14 @@
 ﻿# Halo 2 static recompilation (Xbox to native Windows, Linux and Android)
 
+> **About this fork (tib-kpl).** A fork of [dalves408/halo2-recomp](https://github.com/dalves408/halo2-recomp). What differs from upstream:
+>
+> - **Android release APK on every commit.** CI (`.github/workflows/android-release.yml`) publishes a signed release APK (not a pre-release, not a debug build) as a GitHub release. The native libraries (`libmain.so`), the title update patches and the shader packs are taken from the upstream release named in `halo2-native-tu15/android/NATIVE_LIBS_TAG`, because they are made from the player's own game executable, which CI cannot have. The Java, manifest, resources and the first-run importer (`libh2setup.so`) are built from this tree. The APK is signed with this fork's own key, so it does not install over the upstream one.
+> - **Install location.** The first-run setup lets you put the game files on the internal storage or on a removable SD card (`SetupActivity.java`, patch in `halo2-native-tu15/android/ci/`).
+> - **Halo 2 (France) disc.** The importer also accepts the France disc (`Halo 2 (France) (En,Ja,Fr,De,Es,It,Zh,Ko)`, retail revision with certificate version 4, other campaign maps): its files are used as they are and title update 1.5 is made from its `default.xbe` (`halo2_import.c`, "compat" mode). The Android app boots and runs it in French; this is **not** verified against a real title update 1.5 file, and the campaign has not been played through.
+> - **Launcher icon.** The Halo 2 logo (ring and 2) as a white silhouette on a lighter blue, as an adaptive icon.
+>
+> Everything else is upstream's. Source changes after the pinned upstream release only reach the APK once `NATIVE_LIBS_TAG` names a release built from them.
+
 <a href="https://recomplauncher.com/game/halo2-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 [![Install With Decomp Buddy](https://decompbuddy.com/install-button.svg)](https://decompbuddy.com/games/halo-2-halo-2-recomp-xbox?install)
 [![Join the Discord](https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/3PEbG27wYU)
