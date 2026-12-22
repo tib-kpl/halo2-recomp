@@ -284,16 +284,33 @@ public class MainActivity extends SDLActivity {
         mFpsY = lp.topMargin = sp.getInt("y", lp.topMargin);
         addContentView(mFps, lp);
         mFps.setOnTouchListener(new android.view.View.OnTouchListener() {
-            float dx, dy;
+            float dx, dy, sx, sy;
+            int mode;   /* 0 waiting, 1 dragging, 2 not a drag: only a finger held on it for a moment picks it up */
+            boolean moved;
             @Override public boolean onTouch(android.view.View v, MotionEvent e) {
                 android.widget.FrameLayout.LayoutParams l = (android.widget.FrameLayout.LayoutParams) v.getLayoutParams();
                 switch (e.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN: dx = e.getRawX() - l.leftMargin; dy = e.getRawY() - l.topMargin; break;
+                    case MotionEvent.ACTION_DOWN:
+                        mode = e.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER ? 0 : 2;
+                        moved = false; sx = e.getRawX(); sy = e.getRawY();
+                        break;
                     case MotionEvent.ACTION_MOVE:
-                    mFpsX = (int) (e.getRawX() - dx); mFpsY = (int) (e.getRawY() - dy);
-                    fpsClamp(l); mFpsX = l.leftMargin; mFpsY = l.topMargin; v.setLayoutParams(l); break;
+                        if (mode == 0) {
+                            if (e.getEventTime() - e.getDownTime() >= 350) {   /* held: picked up where it is */
+                                mode = 1;
+                                dx = e.getRawX() - l.leftMargin; dy = e.getRawY() - l.topMargin;
+                                v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                            } else if (Math.abs(e.getRawX() - sx) + Math.abs(e.getRawY() - sy) > 24) mode = 2;
+                        }
+                        if (mode != 1) break;
+                        moved = true;
+                        mFpsX = (int) (e.getRawX() - dx); mFpsY = (int) (e.getRawY() - dy);
+                        fpsClamp(l); mFpsX = l.leftMargin; mFpsY = l.topMargin; v.setLayoutParams(l);
+                        break;
                     case MotionEvent.ACTION_UP: case MotionEvent.ACTION_CANCEL:
-                    sp.edit().putInt("x", l.leftMargin).putInt("y", l.topMargin).apply(); break;
+                        if (mode == 1 && moved) sp.edit().putInt("x", l.leftMargin).putInt("y", l.topMargin).apply();
+                        mode = 2;
+                        break;
                 }
                 return true;
             }
