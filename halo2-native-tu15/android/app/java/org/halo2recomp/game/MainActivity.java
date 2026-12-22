@@ -253,8 +253,18 @@ public class MainActivity extends SDLActivity {
         return super.dispatchGenericMotionEvent(ev);
     }
 
-    /* The menu's Display FPS: frames shown per second (the renderer's presents, nativeFrameCount), in the top left
+    /* The menu's Display FPS: frames shown per second (the renderer's presents, nativeFrameCount), in the top left (by default; drag it with a finger, its place is remembered)
      * corner over the game, twice a second. Green at 55 and up, yellow from 28, red below (the PC's debug counter). */
+    private boolean fpsClamp(android.widget.FrameLayout.LayoutParams l) {
+        android.view.View par = (android.view.View) mFps.getParent();
+        if (par == null || par.getWidth() == 0 || mFps.getWidth() == 0) return false;
+        int x = Math.max(0, Math.min(l.leftMargin, par.getWidth() - mFps.getWidth()));
+        int y = Math.max(0, Math.min(l.topMargin, par.getHeight() - mFps.getHeight()));
+        boolean ch = x != l.leftMargin || y != l.topMargin;
+        l.leftMargin = x; l.topMargin = y;
+        return ch;
+    }
+
     private void fpsStart() {
         mFps = new TextView(this);
         mFps.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
@@ -267,7 +277,25 @@ public class MainActivity extends SDLActivity {
         android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
         lp.leftMargin = lp.topMargin = 2 * p;
+        final android.content.SharedPreferences sp = getSharedPreferences("fps_overlay", MODE_PRIVATE);
+        lp.leftMargin = sp.getInt("x", lp.leftMargin);    /* where the player left it (drag it with a finger) */
+        lp.topMargin = sp.getInt("y", lp.topMargin);
         addContentView(mFps, lp);
+        mFps.setOnTouchListener(new android.view.View.OnTouchListener() {
+            float dx, dy;
+            @Override public boolean onTouch(android.view.View v, MotionEvent e) {
+                android.widget.FrameLayout.LayoutParams l = (android.widget.FrameLayout.LayoutParams) v.getLayoutParams();
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN: dx = e.getRawX() - l.leftMargin; dy = e.getRawY() - l.topMargin; break;
+                    case MotionEvent.ACTION_MOVE:
+                    l.leftMargin = (int) (e.getRawX() - dx); l.topMargin = (int) (e.getRawY() - dy);
+                    fpsClamp(l); v.setLayoutParams(l); break;
+                    case MotionEvent.ACTION_UP: case MotionEvent.ACTION_CANCEL:
+                    sp.edit().putInt("x", l.leftMargin).putInt("y", l.topMargin).apply(); break;
+                }
+                return true;
+            }
+        });
         mFps.postDelayed(new Runnable() {
             @Override public void run() {
                 int on, frames;
@@ -285,6 +313,8 @@ public class MainActivity extends SDLActivity {
                     mFps.setVisibility(android.view.View.GONE);
                 mFpsFrames = frames;
                 mFpsAt = now;
+                android.widget.FrameLayout.LayoutParams cl = (android.widget.FrameLayout.LayoutParams) mFps.getLayoutParams();
+                if (fpsClamp(cl)) mFps.setLayoutParams(cl);
                 mFps.postDelayed(this, 500);
             }
         }, 500);
