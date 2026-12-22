@@ -255,11 +255,13 @@ public class MainActivity extends SDLActivity {
 
     /* The menu's Display FPS: frames shown per second (the renderer's presents, nativeFrameCount), in the top left (by default; drag it with a finger, its place is remembered)
      * corner over the game, twice a second. Green at 55 and up, yellow from 28, red below (the PC's debug counter). */
+    private int mFpsX, mFpsY;   /* where the player wants it; the margins are this kept inside the window (not yet landscape at start) */
+
     private boolean fpsClamp(android.widget.FrameLayout.LayoutParams l) {
         android.view.View par = (android.view.View) mFps.getParent();
         if (par == null || par.getWidth() == 0 || mFps.getWidth() == 0) return false;
-        int x = Math.max(0, Math.min(l.leftMargin, par.getWidth() - mFps.getWidth()));
-        int y = Math.max(0, Math.min(l.topMargin, par.getHeight() - mFps.getHeight()));
+        int x = Math.max(0, Math.min(mFpsX, par.getWidth() - mFps.getWidth()));
+        int y = Math.max(0, Math.min(mFpsY, par.getHeight() - mFps.getHeight()));
         boolean ch = x != l.leftMargin || y != l.topMargin;
         l.leftMargin = x; l.topMargin = y;
         return ch;
@@ -278,8 +280,8 @@ public class MainActivity extends SDLActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
         lp.leftMargin = lp.topMargin = 2 * p;
         final android.content.SharedPreferences sp = getSharedPreferences("fps_overlay", MODE_PRIVATE);
-        lp.leftMargin = sp.getInt("x", lp.leftMargin);    /* where the player left it (drag it with a finger) */
-        lp.topMargin = sp.getInt("y", lp.topMargin);
+        mFpsX = lp.leftMargin = sp.getInt("x", lp.leftMargin);    /* where the player left it (drag it with a finger) */
+        mFpsY = lp.topMargin = sp.getInt("y", lp.topMargin);
         addContentView(mFps, lp);
         mFps.setOnTouchListener(new android.view.View.OnTouchListener() {
             float dx, dy;
@@ -288,8 +290,8 @@ public class MainActivity extends SDLActivity {
                 switch (e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN: dx = e.getRawX() - l.leftMargin; dy = e.getRawY() - l.topMargin; break;
                     case MotionEvent.ACTION_MOVE:
-                    l.leftMargin = (int) (e.getRawX() - dx); l.topMargin = (int) (e.getRawY() - dy);
-                    fpsClamp(l); v.setLayoutParams(l); break;
+                    mFpsX = (int) (e.getRawX() - dx); mFpsY = (int) (e.getRawY() - dy);
+                    fpsClamp(l); mFpsX = l.leftMargin; mFpsY = l.topMargin; v.setLayoutParams(l); break;
                     case MotionEvent.ACTION_UP: case MotionEvent.ACTION_CANCEL:
                     sp.edit().putInt("x", l.leftMargin).putInt("y", l.topMargin).apply(); break;
                 }
