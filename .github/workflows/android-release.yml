@@ -96,7 +96,7 @@ jobs:
           if [ ! -f "$ossl/lib/libcrypto.a" ]; then
             curl -fsSL https://github.com/openssl/openssl/releases/download/openssl-3.0.15/openssl-3.0.15.tar.gz | tar -xz -C "$RUNNER_TEMP"
             (cd "$RUNNER_TEMP/openssl-3.0.15" &&
-              PATH="$bin:$PATH" ANDROID_NDK_ROOT="$ndk" ./Configure android-arm64 -D__ANDROID_API__=33 no-shared no-tests no-apps no-docs no-asm                 --prefix="$ossl" --openssldir="$ossl/ssl" > /dev/null &&
+              PATH="$bin:$PATH" ANDROID_NDK_ROOT="$ndk" ./Configure android-arm64 -D__ANDROID_API__=33 no-shared no-tests no-asm                 --prefix="$ossl" --openssldir="$ossl/ssl" > /dev/null &&
               PATH="$bin:$PATH" make -j"$(nproc)" build_libs > /dev/null && make install_dev > /dev/null)
           fi
           cc="$bin/aarch64-linux-android33-clang"
