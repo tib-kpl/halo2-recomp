@@ -1,6 +1,20 @@
 --- a/halo2-native-tu15/android/app/java/org/halo2recomp/game/MainActivity.java
 +++ b/halo2-native-tu15/android/app/java/org/halo2recomp/game/MainActivity.java
-@@ -220,8 +220,18 @@
+@@ -69,6 +69,13 @@
+             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+             getWindow().setAttributes(lp);
+         }
++        {   /* an old-theme app has the navigation bar's place painted black over the whole window, and went on doing so
++             * with the bar hidden: a black strip under the game (AYN Odin 2, onn). Drawing that place itself clears it. */
++            getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
++            getWindow().setNavigationBarColor(Color.TRANSPARENT);
++            getWindow().setStatusBarColor(Color.TRANSPARENT);
++            getWindow().setNavigationBarContrastEnforced(false);
++        }
+         {   /* game files on a removable card (copied in on a PC): the native side runs from that folder (app_android.c) */
+             java.io.File[] dirs = getExternalFilesDirs(null);   /* also creates the app's folder on each volume */
+             for (int i = 1; dirs != null && i < dirs.length; i++)
+@@ -220,8 +227,18 @@
          return super.dispatchGenericMotionEvent(ev);
      }
  
@@ -20,7 +34,7 @@
      private void fpsStart() {
          mFps = new TextView(this);
          mFps.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
-@@ -234,7 +244,25 @@
+@@ -234,7 +251,25 @@
          android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(
                  ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
          lp.leftMargin = lp.topMargin = 2 * p;
@@ -46,7 +60,7 @@
          mFps.postDelayed(new Runnable() {
              @Override public void run() {
                  int on, frames;
-@@ -252,6 +280,8 @@
+@@ -252,6 +287,8 @@
                      mFps.setVisibility(android.view.View.GONE);
                  mFpsFrames = frames;
                  mFpsAt = now;
