@@ -1,0 +1,103 @@
+name: Android release
+
+# Every commit on main builds a signed release APK and publishes it as a GitHub release (not a pre-release).
+#
+# libmain.so and libh2setup.so are compiled from the player's own retail default.xbe (src/recomp/gen is
+# git-ignored), which CI cannot have, so the APK of the upstream release named in
+# halo2-native-tu15/android/NATIVE_LIBS_TAG is taken whole (native libraries, dex, resources, patches,
+# shader packs) and re-signed here with our own release key. A change to the sources does NOT reach the APK
+# until NATIVE_LIBS_TAG names an upstream release built from it.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+env:
+  NATIVE_LIBS_REPO: dalves408/halo2-recomp
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the upstream release to repackage
+        run: |
+          set -euo pipefail
+          tag=$(tr -d '[:space:]' < halo2-native-tu15/android/NATIVE_LIBS_TAG)
+          [[ "$tag" =~ ^v[0-9][0-9.]*$ ]] || { echo "bad NATIVE_LIBS_TAG: '$tag'"; exit 1; }
+          echo "NATIVE_LIBS_TAG=$tag" >> "$GITHUB_ENV"
+          echo "VERSION=${tag#v}" >> "$GITHUB_ENV"
+
+      - name: Download the upstream APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/up"
+          gh release download "$NATIVE_LIBS_TAG" -R "$NATIVE_LIBS_REPO" \
+            -p "Halo2-Recomp-${VERSION}-Android-arm64.apk" -p "Halo2-Recomp-${VERSION}-Android-arm64.apk.sha256" -D "$RUNNER_TEMP/up"
+          cd "$RUNNER_TEMP/up"
+          sha256sum -c "Halo2-Recomp-${VERSION}-Android-arm64.apk.sha256"
+          unzip -l "Halo2-Recomp-${VERSION}-Android-arm64.apk" | grep -q 'lib/arm64-v8a/libmain.so'
+
+      - name: Restore the release signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_BASE64" && test -n "$KEYSTORE_PASSWORD" && test -n "$KEY_ALIAS" && test -n "$KEY_PASSWORD" ||
+            { echo "ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD are required"; exit 1; }
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.p12"
+
+      - name: Re-sign as a release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          test -d "$bt" || { sdkmanager "build-tools;35.0.0"; }
+          src="$RUNNER_TEMP/up/Halo2-Recomp-${VERSION}-Android-arm64.apk"
+          out=Halo2-Recomp-${VERSION}-Android-arm64.apk
+          mkdir -p dist
+          # drop the upstream debug signature, then align and sign with our release key
+          cp "$src" "$RUNNER_TEMP/unsigned.apk"
+          zip -q -d "$RUNNER_TEMP/unsigned.apk" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' 'META-INF/MANIFEST.MF'
+          "$bt/zipalign" -p -f 4 "$RUNNER_TEMP/unsigned.apk" "$RUNNER_TEMP/aligned.apk"
+          "$bt/apksigner" sign --ks "$RUNNER_TEMP/release.p12" --ks-type pkcs12 --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out "dist/$out" "$RUNNER_TEMP/aligned.apk"
+          "$bt/apksigner" verify --print-certs "dist/$out" | tee "$RUNNER_TEMP/certs.txt"
+          if grep -qi 'debug' "$RUNNER_TEMP/certs.txt"; then echo "debug signature"; exit 1; fi
+          (cd dist && sha256sum "$out" > "$out.sha256" && sha256sum -c "$out.sha256")
+          rm -f "$RUNNER_TEMP/release.p12"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${NATIVE_LIBS_TAG}-build.${GITHUB_RUN_NUMBER}"
+          cd dist
+          gh release create "$tag" ./* \
+            --target "$GITHUB_SHA" \
+            --title "Halo 2 Recomp ${tag}" \
+            --notes "Signed release APK of commit ${GITHUB_SHA::7}. Native libraries from ${NATIVE_LIBS_REPO} ${NATIVE_LIBS_TAG}." \
+            --prerelease=false \
+            --latest
