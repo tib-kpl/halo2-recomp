@@ -85,8 +85,11 @@ jobs:
         run: |
           set -euo pipefail
           export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "build-tools;35.0.0" "platforms;android-34" > /dev/null
+          if [ ! -d "$ANDROID_HOME/build-tools/35.0.0" ] || [ ! -f "$ANDROID_HOME/platforms/android-34/android.jar" ]; then
+            sdkm="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+            yes | "$sdkm" --licenses > /dev/null || true
+            "$sdkm" "build-tools;35.0.0" "platforms;android-34" > /dev/null
+          fi
           out=Halo2-Recomp-${VERSION}-Android-arm64.apk
           mkdir -p dist
           export KEYSTORE="$RUNNER_TEMP/release.p12" VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))
