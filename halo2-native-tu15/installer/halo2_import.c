@@ -58,6 +58,11 @@ static DiscFile g_disc[MANIFEST_COUNT];
 static unsigned long long g_disc_xbe_sector;
 static int g_disc_xbe_found;
 static int g_sdk;
+/* A Halo 2 disc of another retail revision than the pinned one (the France disc: certificate version 4, same code
+ * layout, other campaign maps). Its files are taken as they are and the title update patch is applied to its
+ * default.xbe and downloader.xbe without the final hash check: the patch only adds to the bytes it is given, so what
+ * differs between the revisions carries through. Not verified against a real title update 1.5 file. */
+static int g_compat;
 static double g_sdk_span = 1.0;   /* the game files' share of the progress (less with a Map Pack disc after them) */
 /* the retail disc's default.xbe and downloader.xbe, kept for the title update patch */
 static const unsigned char DISC_DL_SHA256[32] = {   /* 9b10c579...c03c698 */
@@ -160,6 +165,31 @@ static int copy_checked(HANDLE in, unsigned long long len, const unsigned char w
     sha_end(&s, got);
     if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
     if (left || memcmp(got, want, 32)) { if (dest_rel) DeleteFileW(dst); return 0; }
+    return 1;
+}
+
+/* Copy len bytes from `in` (positioned) to dest as they are (compat mode). 1 ok, 0 short read, -1 cannot write. */
+static int copy_raw(HANDLE in, unsigned long long len, const char *dest_rel)
+{
+    static unsigned char buf[1 << 20];
+    WCHAR dst[MAX_PATH];
+    HANDLE out;
+    unsigned long long left = len;
+    DWORD n, w;
+    dest_path(dest_rel, dst);
+    if (!make_dirs_for(dst)) return -1;
+    out = CreateFileW(dst, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (out == INVALID_HANDLE_VALUE) return -1;
+    while (left) {
+        DWORD want_n = left > sizeof buf ? (DWORD)sizeof buf : (DWORD)left;
+        if (!ReadFile(in, buf, want_n, &n, NULL) || n == 0) break;
+        if (!WriteFile(out, buf, n, &w, NULL) || w != n) { CloseHandle(out); DeleteFileW(dst); return -1; }
+        left -= n;
+        g_done += n;
+        progress();
+    }
+    CloseHandle(out);
+    if (left) { DeleteFileW(dst); return 0; }
     return 1;
 }
 
@@ -268,6 +298,19 @@ static int find_xdvdfs(unsigned long long *root_sector, unsigned *root_size)
     return 0;
 }
 
+/* The disc's default.xbe is a Halo 2 retail executable with the pinned one's size and entry point (the same code
+ * layout), though not its bytes. */
+static int compat_xbe_ok(const unsigned char *b, size_t n)
+{
+    unsigned base, cert, entry;
+    if (n != DISC_XBE_SIZE || memcmp(b, "XBEH", 4)) return 0;
+    memcpy(&base, b + 0x104, 4); memcpy(&cert, b + 0x118, 4); memcpy(&entry, b + 0x128, 4);
+    if (cert < base || cert - base + 0xB0 > n) return 0;
+    if ((entry ^ 0xA8FC57ABu) != 0x002D0AEEu) return 0;                 /* the retail 1.0 code's entry point */
+    memcpy(&cert, b + (cert - base) + 8, 4);
+    return cert == 0x4D530064u;                                         /* Halo 2's title id */
+}
+
 static int import_image(const WCHAR *source)
 {
     unsigned long long rs;
@@ -282,8 +325,17 @@ static int import_image(const WCHAR *source)
     p.QuadPart = (LONGLONG)(g_base + g_disc_xbe_sector * SECTOR);
     if (!g_disc_xbe_found || !SetFilePointerEx(g_img, p, NULL, FILE_BEGIN) ||
         copy_checked(g_img, DISC_XBE_SIZE, DISC_XBE_SHA256, NULL, 0) != 1) {
-        printf("ERROR This is not the supported Halo 2 disc (USA, Europe): its default.xbe differs.\n");
-        return 4;
+        unsigned char *xb = g_disc_xbe_found ? malloc((size_t)DISC_XBE_SIZE) : NULL;
+        if (xb && img_read(g_base + g_disc_xbe_sector * SECTOR, xb, (DWORD)DISC_XBE_SIZE) &&
+            compat_xbe_ok(xb, (size_t)DISC_XBE_SIZE)) {
+            g_compat = 1;
+            printf("NOTE This Halo 2 disc is another revision than the one the game was made from; its files are used as they are.\n");
+        }
+        free(xb);
+        if (!g_compat) {
+            printf("ERROR This is not the supported Halo 2 disc (USA, Europe): its default.xbe differs.\n");
+            return 4;
+        }
     }
     {   /* the disc's own default.xbe and downloader.xbe, for the title update patch */
         unsigned char *b = malloc((size_t)DISC_XBE_SIZE);
@@ -297,11 +349,17 @@ static int import_image(const WCHAR *source)
     for (i = 0; i < MANIFEST_COUNT; i++) {
         int r;
         if (MANIFEST[i].from != 0 || g_have[i]) continue;
-        if (!g_disc[i].found || g_disc[i].size != MANIFEST[i].size) { if (missing++ < 5) printf("MISSING %s\n", MANIFEST[i].path); continue; }
+        if (!g_disc[i].found || (g_disc[i].size != MANIFEST[i].size && !g_compat)) { if (missing++ < 5) printf("MISSING %s\n", MANIFEST[i].path); continue; }
         p.QuadPart = (LONGLONG)(g_base + g_disc[i].sector * SECTOR);
         SetFilePointerEx(g_img, p, NULL, FILE_BEGIN);
-        r = copy_checked(g_img, MANIFEST[i].size, MANIFEST[i].sha256, MANIFEST[i].path, 1);
+        r = g_disc[i].size != MANIFEST[i].size ? 0 :
+            copy_checked(g_img, MANIFEST[i].size, MANIFEST[i].sha256, MANIFEST[i].path, 1);
         if (r < 0) { printf("ERROR Could not write to the install folder.\n"); return 6; }
+        if (!r && g_compat) {           /* another revision's file: taken as it is */
+            SetFilePointerEx(g_img, p, NULL, FILE_BEGIN);
+            r = copy_raw(g_img, g_disc[i].size, MANIFEST[i].path);
+            if (r < 0) { printf("ERROR Could not write to the install folder.\n"); return 6; }
+        }
         if (!r) { if (missing++ < 5) printf("DAMAGED %s\n", MANIFEST[i].path); continue; }
         g_have[i] = 1;
     }
@@ -467,7 +525,7 @@ static void keep_retail(int k, unsigned char *b, size_t n)
 {
     unsigned char got[32];
     const unsigned char *want = k ? DISC_DL_SHA256 : DISC_XBE_SHA256;
-    if (n == (k ? DISC_DL_SIZE : DISC_XBE_SIZE) && sha_of(b, n, got) && !memcmp(got, want, 32)) {
+    if (n == (k ? DISC_DL_SIZE : DISC_XBE_SIZE) && (g_compat || (sha_of(b, n, got) && !memcmp(got, want, 32)))) {
         free(g_retail[k]);
         g_retail[k] = b;
         g_retail_n[k] = n;
@@ -535,7 +593,11 @@ static int write_entry(int i, const unsigned char *b, size_t n)
     WCHAR dst[MAX_PATH];
     HANDLE out;
     DWORD w;
-    if (n != MANIFEST[i].size || !sha_of(b, n, got) || memcmp(got, MANIFEST[i].sha256, 32)) return 0;
+    if (n != MANIFEST[i].size) return 0;
+    if (!sha_of(b, n, got) || memcmp(got, MANIFEST[i].sha256, 32)) {
+        if (!g_compat) return 0;        /* another revision's disc: the patch's result is taken as it is */
+        printf("NOTE %s is not byte for byte the pinned title update file (another disc revision)\n", MANIFEST[i].path);
+    }
     dest_path(MANIFEST[i].path, dst);
     if (!make_dirs_for(dst)) return -1;
     out = CreateFileW(dst, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -567,6 +629,11 @@ static int patch_update(void)
         nw = bspatch(g_retail[k], g_retail_n[k], patch, pn, &nn);
         free(patch);
         if (!nw) { printf("ERROR The included title update patch for %s is damaged.\n", MANIFEST[i].path); return 0; }
+        if (g_compat && k == 0 && nn > 0x200) {     /* the certificate's version is the update's (1.5, 0x803) */
+            unsigned base, cert, ver = 0x803;
+            memcpy(&base, nw + 0x104, 4); memcpy(&cert, nw + 0x118, 4);
+            if (cert >= base && cert - base + 0xB0 <= nn) memcpy(nw + (cert - base) + 0xAC, &ver, 4);
+        }
         r = write_entry(i, nw, nn);
         free(nw);
         if (r < 0) return -1;
@@ -586,7 +653,7 @@ static int run_import(const WCHAR *source, const WCHAR *destination, const WCHAR
     int i, r;
     size_t n;
 
-    g_done = 0; g_total = MANIFEST_BYTES; g_base = 0; g_disc_xbe_found = 0; g_disc_dl_found = 0;
+    g_done = 0; g_total = MANIFEST_BYTES; g_base = 0; g_disc_xbe_found = 0; g_disc_dl_found = 0; g_compat = 0;
     memset(g_have, 0, sizeof g_have);
     memset(g_disc, 0, sizeof g_disc);
     wcscpy_s(g_dest, MAX_PATH, destination);

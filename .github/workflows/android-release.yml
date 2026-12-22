@@ -77,6 +77,41 @@ jobs:
           curl -fsSL https://github.com/libsdl-org/SDL/releases/download/release-2.30.9/SDL2-2.30.9.tar.gz | tar -xz -C "$RUNNER_TEMP"
           echo "SDL_SRC=$RUNNER_TEMP/SDL2-2.30.9" >> "$GITHUB_ENV"
 
+      # libh2setup.so (the first-run importer, SetupActivity's natives) is built from this tree, not taken from upstream:
+      # it needs no game executable, and ours also takes the France disc (another retail revision, see halo2_import.c).
+      - name: Cache OpenSSL for Android
+        id: ossl
+        uses: actions/cache@v4
+        with:
+          path: ~/openssl-android
+          key: openssl-3.0.15-android-arm64-api33
+
+      - name: Build libh2setup.so
+        run: |
+          set -euo pipefail
+          export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          ndk=$(ls -d "$ANDROID_HOME"/ndk/* | tail -1)
+          bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          ossl="$HOME/openssl-android"
+          if [ ! -f "$ossl/lib/libcrypto.a" ]; then
+            curl -fsSL https://github.com/openssl/openssl/releases/download/openssl-3.0.15/openssl-3.0.15.tar.gz | tar -xz -C "$RUNNER_TEMP"
+            (cd "$RUNNER_TEMP/openssl-3.0.15" &&
+              PATH="$bin:$PATH" ANDROID_NDK_ROOT="$ndk" ./Configure android-arm64 -D__ANDROID_API__=33 no-shared no-tests no-apps no-docs no-asm                 --prefix="$ossl" --openssldir="$ossl/ssl" > /dev/null &&
+              PATH="$bin:$PATH" make -j"$(nproc)" build_libs > /dev/null && make install_dev > /dev/null)
+          fi
+          cc="$bin/aarch64-linux-android33-clang"
+          t=halo2-native-tu15
+          out="$RUNNER_TEMP/h2setup"; mkdir -p "$out"
+          flags="-fPIC -O2 -w -DH2_POSIX_NO_MAIN=1 -I$t/installer/posix -I$t/installer -I$ossl/include"
+          $cc $flags -c $t/android/app_setup.c -o "$out/app_setup.o"
+          $cc $flags -Dwmain=h2_import_wmain -c $t/installer/halo2_import.c -o "$out/import.o"
+          $cc $flags -Dwmain=h2_mappack_wmain -c $t/installer/halo2_mappack.c -o "$out/mappack.o"
+          $cc $flags -c $t/installer/posix/posix.c -o "$out/posix.o"
+          $cc -shared -Wl,--no-undefined -Wl,-z,max-page-size=16384 "$out"/*.o "$ossl/lib/libcrypto.a" -llog -o "$out/libh2setup.so"
+          "$bin/llvm-strip" --strip-debug "$out/libh2setup.so"
+          ls -l "$out/libh2setup.so"
+          echo "H2SETUP_SO=$out/libh2setup.so" >> "$GITHUB_ENV"
+
       - name: Build and sign the release APK
         env:
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
