@@ -1,6 +1,6 @@
 ﻿# Halo 2 static recompilation (Xbox to native Windows, Linux and Android)
 
-> **About this fork (tib-kpl).** A fork of [dalves408/halo2-recomp](https://github.com/dalves408/halo2-recomp). What differs from upstream:
+> **About this fork.** A fork of [dalves408/halo2-recomp](https://github.com/dalves408/halo2-recomp). What differs from upstream:
 >
 > - **Android release APK on every commit.** CI (`.github/workflows/android-release.yml`) publishes a signed release APK (not a pre-release, not a debug build) as a GitHub release. The native libraries (`libmain.so`), the title update patches and the shader packs are taken from the upstream release named in `halo2-native-tu15/android/NATIVE_LIBS_TAG`, because they are made from the player's own game executable, which CI cannot have. The Java, manifest, resources and the first-run importer (`libh2setup.so`) are built from this tree. The APK is signed with this fork's own key, so it does not install over the upstream one.
 > - **Install location.** The first-run setup lets you put the game files on the internal storage or on a removable SD card (`SetupActivity.java`, patch in `halo2-native-tu15/android/ci/`).
