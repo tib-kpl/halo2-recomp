@@ -8,6 +8,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.os.StatFs;
 import android.provider.OpenableColumns;
@@ -18,6 +19,8 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -43,6 +46,7 @@ public class SetupActivity extends Activity {
     private Button mGameBtn, mMappackBtn, mInstall;
     private ProgressBar mBar;
     private volatile boolean mRunning;
+    private File mDest;         /* where the game goes: the app's folder on the internal storage or on a removable card */
 
     /* the game files already there: where app_android.c / MainActivity look */
     private boolean installed() {
@@ -107,7 +111,7 @@ public class SetupActivity extends Activity {
         col.addView(text("The game is installed from your own copy of Halo 2. Pick its disc image (.iso or .xiso); "
                 + "the game's files are copied out of it and checked, and title update 1.5 is applied. If you have the "
                 + "Halo 2 Multiplayer Map Pack disc image, pick it too for its maps. This needs about 5 GB of free "
-                + "space and takes a few minutes.", 15, 0xFFC8D2E0, false));
+                + "space (on the internal storage or on the SD card, you choose below) and takes a few minutes.", 15, 0xFFC8D2E0, false));
 
         col.addView(text("1. Halo 2 disc image (needed)", 17, 0xFF8CC8FF, true));
         mGameBtn = button("Choose the Halo 2 disc image");
@@ -122,6 +126,8 @@ public class SetupActivity extends Activity {
         col.addView(mMappackBtn);
         mMappackName = text("Skipped: the game runs without it", 14, 0xFFA0AAB4, false);
         col.addView(mMappackName);
+
+        addStorageChoice(col);
 
         mInstall = button("Install");
         mInstall.setEnabled(false);
@@ -146,6 +152,44 @@ public class SetupActivity extends Activity {
         sv.addView(col);
         setContentView(sv);
         mGameBtn.requestFocus();      /* a controller's d-pad moves between the buttons */
+    }
+
+    private String sizeText(File d) {
+        try { return String.format("%.1f GB free", new StatFs(d.getAbsolutePath()).getAvailableBytes() / 1073741824.0); }
+        catch (Exception e) { return "free space unknown"; }
+    }
+
+    /* 3. Where to install: the internal storage (the default), or a removable card when the device has one. The app's
+     * folder on the card is where MainActivity and app_android.c look for game_files when it is not on the internal
+     * storage, so the game runs from there afterwards, the map cache and logs too. */
+    private void addStorageChoice(LinearLayout col) {
+        mDest = getExternalFilesDir(null);
+        File[] dirs = getExternalFilesDirs(null);
+        final java.util.ArrayList<File> where = new java.util.ArrayList<>();
+        final java.util.ArrayList<String> label = new java.util.ArrayList<>();
+        if (mDest != null) { where.add(mDest); label.add("Internal storage"); }
+        for (int i = 0; dirs != null && i < dirs.length; i++) {
+            File d = dirs[i];
+            if (d == null || d.equals(mDest) || !Environment.isExternalStorageRemovable(d)) continue;
+            where.add(d);
+            label.add("SD card");
+        }
+        if (where.size() < 2) return;       /* nothing to choose */
+        col.addView(text("3. Where to install", 17, 0xFF8CC8FF, true));
+        RadioGroup g = new RadioGroup(this);
+        for (int i = 0; i < where.size(); i++) {
+            RadioButton b = new RadioButton(this);
+            b.setId(View.generateViewId());
+            b.setText(label.get(i) + "  (" + sizeText(where.get(i)) + ")");
+            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            b.setTextColor(Color.WHITE);
+            b.setPadding(dp(6), dp(8), dp(6), dp(8));
+            final File d = where.get(i);
+            b.setOnClickListener(v -> mDest = d);
+            g.addView(b);
+            if (i == 0) b.setChecked(true);
+        }
+        col.addView(g);
     }
 
     private void pick(int which) {
@@ -206,7 +250,7 @@ public class SetupActivity extends Activity {
 
     private void install() {
         if (mRunning || mGame == null) return;
-        final File dest = getExternalFilesDir(null);
+        final File dest = mDest;
         if (dest == null) { mError.setText("No storage folder for the game files."); return; }
         long free = new StatFs(dest.getAbsolutePath()).getAvailableBytes();
         if (free < NEED_BYTES) {
