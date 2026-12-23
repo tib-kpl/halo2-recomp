@@ -58,10 +58,13 @@
     X(vkCreateShaderModule) \
     X(vkCreateSwapchainKHR) \
     X(vkDestroyBuffer) \
+    X(vkDestroyDescriptorSetLayout) \
     X(vkDestroyDevice) \
     X(vkDestroyFramebuffer) \
     X(vkDestroyImage) \
     X(vkDestroyImageView) \
+    X(vkDestroyPipeline) \
+    X(vkDestroyPipelineLayout) \
     X(vkDestroySemaphore) \
     X(vkDestroyShaderModule) \
     X(vkDestroySurfaceKHR) \
