@@ -103,14 +103,17 @@ jobs:
               PATH="$bin:$PATH" make -j"$(nproc)" build_libs > /dev/null && make install_dev > /dev/null)
           fi
           cc="$bin/aarch64-linux-android33-clang"
+          cxx="$bin/aarch64-linux-android33-clang++"
           t=halo2-native-tu15
           out="$RUNNER_TEMP/h2setup"; mkdir -p "$out"
           flags="-fPIC -O2 -w -DH2_POSIX_NO_MAIN=1 -I$t/installer/posix -I$t/installer -I$ossl/include"
           $cc $flags -c $t/android/app_setup.c -o "$out/app_setup.o"
           $cc $flags -Dwmain=h2_import_wmain -c $t/installer/halo2_import.c -o "$out/import.o"
           $cc $flags -Dwmain=h2_mappack_wmain -c $t/installer/halo2_mappack.c -o "$out/mappack.o"
+          $cc $flags -Dwmain=h2_voices_wmain -c $t/installer/halo2_voices.c -o "$out/voices.o"
+          $cxx $flags -DH2_VISTA_LIB=1 -std=c++17 -O2 -fexceptions -frtti -ffp-contract=off -fsigned-char -c $t/installer/halo2_vista.cpp -o "$out/vista.o"
           $cc $flags -c $t/installer/posix/posix.c -o "$out/posix.o"
-          $cc -shared -Wl,--no-undefined -Wl,-z,max-page-size=16384 "$out"/*.o "$ossl/lib/libcrypto.a" -llog -o "$out/libh2setup.so"
+          $cxx -static-libstdc++ -shared -Wl,--no-undefined -Wl,-z,max-page-size=16384 "$out"/*.o "$ossl/lib/libcrypto.a" -llog -o "$out/libh2setup.so"
           "$bin/llvm-strip" --strip-debug "$out/libh2setup.so"
           ls -l "$out/libh2setup.so"
           echo "H2SETUP_SO=$out/libh2setup.so" >> "$GITHUB_ENV"
