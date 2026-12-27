@@ -51,9 +51,11 @@ extern recomp_func_t recomp_lookup(uint32_t xbox_va);
 extern int  xbox_worker_stack_alloc(void);
 extern void xbox_worker_stack_free(int slot);
 extern uint32_t xbox_GetConnectedInterrupt(uint32_t vector);
+#ifndef RECOMP_REGS_STRUCT
 extern NVNET_TLS uint32_t g_eax, g_ecx, g_edx, g_esp;
 extern NVNET_TLS uint32_t g_ebx, g_esi, g_edi;
 extern NVNET_TLS uint32_t g_fs_base;
+#endif
 extern uint32_t xbox_AllocThreadTib(void);
 
 #define NIC_BASE    0xFEF00000u
@@ -846,7 +848,14 @@ static DWORD WINAPI nic_thread(LPVOID unused)
     }
     g_fs_base = tib;
     for (;;) {
-        int n = nvlink_recv(f, sizeof f, 1);
+        /* A millisecond while anything moves; once the network has been quiet for 2 seconds, 5: outside System Link
+         * a thousand wake-ups a second only kept a phone's processor from resting (2026-12-26). */
+        static unsigned seen;
+        static DWORD quiet_since;
+        unsigned moved = s_tx_frames + s_rx_frames + s_irqs;     /* not what others say on the LAN */
+        int n;
+        if (moved != seen || s_rxq_n > 0) { seen = moved; quiet_since = GetTickCount(); }
+        n = nvlink_recv(f, sizeof f, GetTickCount() - quiet_since > 2000 ? 5 : 1);
         uint32_t pending;
         DWORD now = GetTickCount();
         EnterCriticalSection(&s_lock);

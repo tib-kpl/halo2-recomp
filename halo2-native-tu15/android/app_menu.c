@@ -67,7 +67,8 @@ typedef struct { const char *name; int value, lo, hi, step; } Setting;
  * touchscreen shows a gear that opens the menu (its own row in the Linux menu when there is a touchscreen); the
  * "how to open the settings" hint was shown once. */
 enum { S_RES, S_FPS, S_SHOWFPS, S_HIRES, S_FOV, S_CROSS, S_BLUR, S_CUT, S_BOT, S_SHARE, S_LANG, S_PUBLIC,
-       S_TOUCH, S_TOUCH_ALPHA, S_TOUCH_SIZE, S_TOUCH_LOOK, S_TOUCH_TAP, S_COUNT, S_ASKED = S_COUNT, S_RATELOW, S_RATEKNOWN, S_GEAR, S_HINT,
+       S_TOUCH, S_TOUCH_ALPHA, S_TOUCH_SIZE, S_TOUCH_LOOK, S_TOUCH_TAP,
+       S_GYRO, S_GSENS, S_GINVX, S_GINVY, S_COUNT, S_ASKED = S_COUNT, S_RATELOW, S_RATEKNOWN, S_GEAR, S_HINT,
        S_MOUSE, S_MSENS, S_MINV, S_DRAW, S_PROMPTS, S_SMOOTH, S_ANISO,
        S_SPEAKERS, S_REVERB, S_VMASTER, S_VMUSIC, S_VDIALOGUE, S_VEFFECTS, S_VAMBIENT, S_VIBRATION, S_CROUCH, S_ZOOM,
        S_FULL, S_KAI, S_CONSOLES, S_VSYNC, S_WIDE, S_AA, S_COOP, S_ALL };
@@ -113,6 +114,10 @@ static Setting s_set[S_ALL] = {
     { "touch_size", 100, 60, 160, 10 },
     { "touch_look", 100, 25, 300, 25 },
     { "touch_double_tap", 0, 0, 1, 1 },
+    { "gyro_aim", 0, 0, 2, 1 },         /* gyro aiming (src/h2_gyro.c, issue #56): 0 off, 1 always, 2 while zoomed */
+    { "gyro_sens", 100, 25, 500, 25 },
+    { "gyro_invert_x", 0, 0, 1, 1 },
+    { "gyro_invert_y", 0, 0, 1, 1 },
     { "share_asked", 0, 0, 1, 1 },
     { "auto_rate_low", 0, 0, 1, 1 },    /* Auto found this device cannot hold 60 fps */
     { "auto_rate_known", 0, 0, 1, 1 },  /* 0: settings from a build without Auto, where 0 was only the default */
@@ -122,7 +127,7 @@ static Setting s_set[S_ALL] = {
     { "mouse_sens", 100, 25, 500, 25 },
     { "mouse_invert", 0, 0, 1, 1 },
     { "draw_distance", 100, 100, 300, 50 },
-    { "button_prompts", 0, 0, 6, 1 },
+    { "button_prompts", 0, 0, 7, 1 },
     { "smooth_motion", 1, 0, 1, 1 },
     { "anisotropy", 1, 1, 16, 1 },
     { "speakers", 0, 0, 2, 1 },
@@ -146,7 +151,9 @@ static Setting s_set[S_ALL] = {
 #ifndef __ANDROID__
 int app_menu_value(const char *name);
 #endif
-static volatile int s_res_pending;              /* scale x100, 0 = none: made by app_menu_frame */
+#include "h2_gyro.h"
+void vkr_output_set_scale(float scale);         /* gpu/vk/vk_output.c */
+static volatile int s_res_pending;              /* scale x100000, 0 = none: made by app_menu_frame */
 static volatile int s_hires_pending;            /* 1 off, 2 on: made by app_menu_frame */
 static volatile int s_aniso_pending;            /* the anisotropic filter to set, 1 off .. 16 (app_menu_flip) */
 extern int g_h2_button_prompts;                 /* h2_buttons.c (Android too: issue #53) */
@@ -222,38 +229,40 @@ static int server_address_read(char *out, size_t n)
     return 1;
 }
 
-/* The scale x100 that matches the display: its shorter side (the game runs landscape) over the game's 480 lines,
- * 1x at least and 3x at most (render_scale.c's top). */
-static int match_display_x100(void)
+/* The scale that matches the display: its shorter side (the game runs landscape) over the game's 480 lines, 1x at
+ * least and 3.5x at most (a 1600-line tablet; the automatic resolution steps down where that is too much). Exact, so
+ * the picture has the display's own lines: in whole hundredths an 800-line screen got 797 of them, stretched to 800
+ * (until 2026-12-26). */
+static double match_display(void)
 {
     int h;
 #ifdef __ANDROID__
     SDL_DisplayMode m;
-    if (SDL_GetDesktopDisplayMode(0, &m) != 0 || m.w <= 0 || m.h <= 0) return 100;
+    if (SDL_GetDesktopDisplayMode(0, &m) != 0 || m.w <= 0 || m.h <= 0) return 1.0;
     h = m.w < m.h ? m.w : m.h;
 #else
     /* the desktop: the game window's display (a window smaller than the display still gets the display's
      * sharpness; the presenter scales the frame into the window) */
     const SDL_DisplayMode *m = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
-    if (!m || m->w <= 0 || m->h <= 0) return 100;
+    if (!m || m->w <= 0 || m->h <= 0) return 1.0;
     h = m->w < m->h ? m->w : m->h;
     {   /* H2_MATCH_X100=<scale x100> (test): what "match display" means, whatever the display */
         const char *e = getenv("H2_MATCH_X100");
-        if (e && atoi(e) >= 100) return clampi(atoi(e), 100, 500);
+        if (e && atoi(e) >= 100) return clampi(atoi(e), 100, 500) / 100.0;
     }
 #endif
 #ifdef __ANDROID__
-    return clampi(h * 100 / 480, 100, 300);
+    return clampi(h, 480, 1680) / 480.0;
 #else
-    return clampi(h * 100 / 480, 100, 500);    /* a 4K screen: 4.5x */
+    return clampi(h, 480, 2400) / 480.0;    /* a 4K screen: 4.5x */
 #endif
 }
 #ifdef __ANDROID__
 /* 2x and 4x draw more pixels than the screen shows (supersampling: a sharper, smoother picture for a GPU with room to
- * spare); the automatic resolution (vk_core.c) steps down from them if the GPU falls behind. */
-static int res_x100(int v) { return v == 3 ? 400 : v == 2 ? 200 : v ? match_display_x100() : 100; }
+ * spare); the automatic resolution (vk_core.c) steps down from them if the GPU falls behind. (this fork) */
+static double res_scale(int v) { return v == 3 ? 4.0 : v == 2 ? 2.0 : v ? match_display() : 1.0; }
 #else
-static int res_x100(int v) { return v >= 2 ? 100 + (v - 1) * 50 : v ? match_display_x100() : 100; }
+static double res_scale(int v) { return v >= 2 ? 1.0 + (v - 1) * 0.5 : v ? match_display() : 1.0; }
 #endif
 
 static void apply(int id, int boot)
@@ -261,7 +270,7 @@ static void apply(int id, int boot)
     int v = s_set[id].value;
     switch (id) {
     case S_RES:
-        if (!boot) s_res_pending = res_x100(v);
+        if (!boot) s_res_pending = (int)(res_scale(v) * 100000.0 + 0.5);
         break;
     case S_HIRES:
         if (boot) texpack_set_active(v);        /* before the first texture */
@@ -283,6 +292,10 @@ static void apply(int id, int boot)
             snprintf(n, sizeof n, "%d", v + 1);
             if (!getenv("RECOMP_XC_LANGUAGE")) setenv("RECOMP_XC_LANGUAGE", n, 1);
             fprintf(stderr, "[MENU] language %d (console language %s)\n", v, getenv("RECOMP_XC_LANGUAGE"));
+            {
+                extern int h2_voices_boot(int lang);
+                h2_voices_boot(v);              /* Voices/<language>: the campaign's voices (src/h2_voices.h) */
+            }
         } else {
             fprintf(stderr, "[MENU] language %d: the menu now, the game's text from the next start\n", v);
         }
@@ -310,6 +323,9 @@ static void apply(int id, int boot)
         }
         g_app_bot = v;
         if (!boot) fprintf(stderr, "[MENU] bot %s\n", v ? "on (drives this player)" : "off");
+        break;
+    case S_GYRO: case S_GSENS: case S_GINVX: case S_GINVY:
+        h2_gyro_apply(s_set[S_GYRO].value, s_set[S_GSENS].value, s_set[S_GINVX].value, s_set[S_GINVY].value);
         break;
     case S_PROMPTS: g_h2_button_prompts = v; break;     /* the next icon drawn is in the new style (h2_buttons.c) */
 #ifndef __ANDROID__
@@ -376,6 +392,12 @@ void app_menu_boot(void)
     char p[1024], line[256];
     FILE *f;
     int i;
+    {   /* a game set up from another region's disc starts in that disc's language (h2_voices.h) */
+        extern int h2_voices_default(const char *root);
+        extern void h2_voices_tidy(void);
+        h2_voices_tidy();                       /* another disc's files in game_files become a voice pack first */
+        s_set[S_LANG].value = h2_voices_default(getenv("H2_DIR"));
+    }
     if (settings_path(p, sizeof p) && (f = fopen(p, "r")) != NULL) {
         while (fgets(line, sizeof line, f)) {
             char *eq = strchr(line, '=');
@@ -397,7 +419,7 @@ void app_menu_boot(void)
         s_set[S_RES].value = atof(getenv("RECOMP_GPU_SCALE")) > 1.0;   /* (a test value: 1x or match) */
     else {
         char v[16];
-        snprintf(v, sizeof v, "%.2f", res_x100(s_set[S_RES].value) / 100.0);
+        snprintf(v, sizeof v, "%.5f", res_scale(s_set[S_RES].value));
         setenv("RECOMP_GPU_SCALE", v, 1);
     }
 #ifdef __ANDROID__
@@ -445,7 +467,8 @@ void app_menu_boot(void)
  * off, on and off). */
 #ifdef __ANDROID__
 /* Auto, as on the PC (src/main.c halo2_fps_policy): 60 fps, and 30 once four 5-second windows of play in a row stayed
- * under 52 fps and 45 on average. A window with a pause in it (a load, the menu) is not judged. Kept for the next
+ * under 52 fps and 45 on average. A window with a pause in it (a load, the menu) is not judged, nor one in which new
+ * shaders were still being built (a Unisoc T7280 tablet's first level, 2026-12-25: 30 fps for good after it). Kept for the next
  * start: a device that cannot hold 60 would stutter through the first 20 seconds of every game. */
 int app_auto_rate_60(void) { return s_set[S_FPS].value == 2 && g_halo2_single_vblank; }
 void app_auto_rate_drop(const char *why)
@@ -460,7 +483,9 @@ static void auto_rate(void)
 {
     extern int h2_game_in_map(void) __attribute__((weak));
     static struct timespec t0, tl;
+    extern unsigned vkr_pipes_behind(void);
     static int frames, slow, paused;
+    static unsigned behind;
     static double sum;
     struct timespec t;
     double dt, gap;
@@ -469,10 +494,12 @@ static void auto_rate(void)
     gap = (double)(t.tv_sec - tl.tv_sec) + (t.tv_nsec - tl.tv_nsec) / 1e9;
     tl = t;
     if (gap > 0.5 || !h2_game_in_map || !h2_game_in_map()) paused = 1;
-    if (!t0.tv_sec) { t0 = t; frames = 0; paused = 0; return; }
+    if (!t0.tv_sec) { t0 = t; frames = 0; paused = 0; behind = vkr_pipes_behind(); return; }
     frames++;
     dt = (double)(t.tv_sec - t0.tv_sec) + (t.tv_nsec - t0.tv_nsec) / 1e9;
     if (dt < 5.0) return;
+    if (vkr_pipes_behind() - behind > 60) paused = 1;       /* more than a few draws waited for their shaders */
+    behind = vkr_pipes_behind();
     if (!paused) {
         double fps = frames / dt;
         if (fps < 52.0) { slow++; sum += fps; } else { slow = 0; sum = 0; }
@@ -517,8 +544,11 @@ void app_menu_frame(void)
     int r = s_res_pending;
     if (r) {
         s_res_pending = 0;
-        if (gpu_scale_set_value(r / 100.0f))
-            fprintf(stderr, "[MENU] resolution %.2fx\n", r / 100.0);
+#ifdef __ANDROID__
+        vkr_output_set_scale(r / 100000.0f);
+#endif
+        if (gpu_scale_set_value(r / 100000.0f))
+            fprintf(stderr, "[MENU] resolution %.2fx\n", r / 100000.0);
     }
 }
 
@@ -605,7 +635,7 @@ int app_menu_setting_index(const char *name)
 }
 
 /* the scale "match display" means here (x100) */
-int app_menu_match_display_x100(void) { return match_display_x100(); }
+int app_menu_match_display_x100(void) { return (int)(match_display() * 100.0 + 0.5); }
 
 /* The first-start shader build (linux_menu.c, as the PC's overlay.c pause_on_if(1)): the game waits wherever it is,
  * the intro videos too. Its clock stops, its sound is muted and the pads read neutral until the build is done or the
@@ -749,7 +779,7 @@ JNIEXPORT void JNICALL Java_org_halo2recomp_game_MainActivity_nativeShaderSkip(J
 /* "name=value,lo,hi,step;..." in menu order */
 JNIEXPORT jstring JNICALL Java_org_halo2recomp_game_MainActivity_nativeSettingsGet(JNIEnv *env, jclass c)
 {
-    char out[1024];
+    char out[1536];
     size_t n = 0;
     int i;
     (void)c;
@@ -808,6 +838,66 @@ JNIEXPORT void JNICALL Java_org_halo2recomp_game_MainActivity_nativeQuitGame(JNI
 }
 
 /* one setting's value (ShaderShare.java), -1 for a name not kept */
+/* a server's maps this game lacks (h2_maps.h) */
+#include "../src/h2_maps.h"
+JNIEXPORT jstring JNICALL Java_org_halo2recomp_game_MainActivity_nativeMapsAsk(JNIEnv *env, jclass cls)
+{
+    char t[120], m[800], out[940];
+    int k = h2_maps_ask(t, sizeof t, m, sizeof m);
+    (void)cls;
+    if (!k) return NULL;
+    snprintf(out, sizeof out, "%d\n%s\n%s", k, t, m);
+    return (*env)->NewStringUTF(env, out);
+}
+/* the server's map vote: NULL, or "id\nseconds\nmine\n" and "votes\tmap  -  type\t1 when this game lacks it\n" of each */
+JNIEXPORT jstring JNICALL Java_org_halo2recomp_game_MainActivity_nativeVote(JNIEnv *env, jclass cls)
+{
+    H2Vote v;
+    char out[600];
+    int i, o;
+    (void)cls;
+    if (!h2_vote_get(&v)) return NULL;
+    o = snprintf(out, sizeof out, "%u\n%d\n%d", v.id, v.secs, v.mine);
+    for (i = 0; i < v.n; i++) o += snprintf(out + o, sizeof out - (size_t)o, "\n%d\t%s  -  %s\t%d", v.votes[i], v.map[i], v.type[i], v.lacks[i]);
+    return (*env)->NewStringUTF(env, out);
+}
+/* a choice's picture as its card shows it, 220 x 207 ARGB pixels */
+JNIEXPORT jintArray JNICALL Java_org_halo2recomp_game_MainActivity_nativeVoteCard(JNIEnv *env, jclass cls, jint i)
+{
+    static uint8_t px[H2_PIC_W * H2_PIC_H * 4];         /* blue, green, red, alpha: an int's bytes here */
+    jintArray a;
+    (void)cls;
+    if (i < 0 || i >= H2_VOTE_MAX || !(a = (*env)->NewIntArray(env, H2_PIC_W * H2_PIC_H))) return NULL;
+    h2_vote_card(i, 1, px);
+    (*env)->SetIntArrayRegion(env, a, 0, H2_PIC_W * H2_PIC_H, (const jint *)px);
+    return a;
+}
+JNIEXPORT void JNICALL Java_org_halo2recomp_game_MainActivity_nativeVoteCast(JNIEnv *env, jclass cls, jint choice)
+{
+    (void)env; (void)cls;
+    h2_vote_cast(choice);
+}
+JNIEXPORT void JNICALL Java_org_halo2recomp_game_MainActivity_nativeMapsAnswer(JNIEnv *env, jclass cls, jint kind, jboolean yes)
+{
+    (void)env; (void)cls;
+    h2_maps_answer(kind, yes);
+}
+JNIEXPORT jstring JNICALL Java_org_halo2recomp_game_MainActivity_nativeMapsNote(JNIEnv *env, jclass cls)
+{
+    static int seq;
+    char line[260];
+    (void)cls;
+    return h2_maps_note(&seq, line, sizeof line) ? (*env)->NewStringUTF(env, line) : NULL;
+}
+/* which languages have a voice pack (h2_voices.h): bit <language index> (0: the English ones) */
+JNIEXPORT jint JNICALL Java_org_halo2recomp_game_MainActivity_nativeVoicePacks(JNIEnv *env, jclass cls)
+{
+    extern int h2_voices_installed(const char *root, int lang, char *out, size_t n);
+    int i, bits = 0;
+    (void)env; (void)cls;
+    for (i = 0; i < 8; i++) if (h2_voices_installed(getenv("H2_DIR"), i, NULL, 0)) bits |= 1 << i;
+    return bits;
+}
 JNIEXPORT jint JNICALL Java_org_halo2recomp_game_MainActivity_nativeSettingValue(JNIEnv *env, jclass c, jstring name)
 {
     const char *k = (*env)->GetStringUTFChars(env, name, NULL);

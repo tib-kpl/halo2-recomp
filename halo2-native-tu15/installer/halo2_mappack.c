@@ -379,6 +379,9 @@ static int reencoded(const WCHAR *sfd)
     return GetFileAttributesW(t) != INVALID_FILE_ATTRIBUTES;
 }
 
+#include "mapzip_manifest.h"
+#define MZ_N (sizeof MZ_MANIFEST / sizeof MZ_MANIFEST[0])
+
 /* <data dir>\mappack.txt: the Map Pack disc was installed here (Setup does not ask for it again on an update or a
  * repair). Written after every successful run; "videos=1" once a run copied the videos too. */
 static void write_marker(const WCHAR *data, int videos)
@@ -439,9 +442,6 @@ static int run_tar(const WCHAR *args, char *out, size_t cap)
     CloseHandle(pi.hThread);
     return (int)code;
 }
-
-#include "mapzip_manifest.h"
-#define MZ_N (sizeof MZ_MANIFEST / sizeof MZ_MANIFEST[0])
 
 /* <base>\<rel>, rel's forward slashes made backslashes */
 static void mz_path(const WCHAR *base, const char *rel, WCHAR *out)
@@ -583,6 +583,169 @@ static int from_zip(const WCHAR *zip, const WCHAR *data)
 static int from_zip(const WCHAR *zip, const WCHAR *data) { (void)zip; (void)data; return -1; }   /* Windows only */
 #endif
 
+/* ---- loose map files (Android's Add maps: unpacked from a maps ZIP or copied out of a folder the player picked) ----
+ * <dir> holds files named <number>_<the file's own name>, in no particular order. Each is told by its size and SHA-256
+ * against mapzip_manifest.h, wherever it lay in the ZIP or folder: a game folder's data\TDATA, its packages alone, or
+ * the Map Pack disc's demos\dlc. A package goes in only when every one of its files is there. */
+#define FILES_MAX 512
+typedef struct { WCHAR path[MAX_PATH]; char name[64]; unsigned long long size; unsigned char sha[32]; int hashed; } LooseFile;
+
+static int sha_of(const WCHAR *path, unsigned char out[32])
+{
+    static unsigned char buf[1 << 20];
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    DWORD n = 0;
+    int ok;
+    Sha s;
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    if (!sha_begin(&s)) { CloseHandle(f); return 0; }
+    while ((ok = ReadFile(f, buf, sizeof buf, &n, NULL)) && n) {
+        BCryptHashData(s.h, buf, n, 0);
+        g_done += n;
+        progress();
+    }
+    sha_end(&s, out);
+    CloseHandle(f);
+    return ok;
+}
+
+/* A ContentMeta.xbx differs between installs only in its signature and the install-complete flag: signed again as
+ * finish_meta (the header) or halo2_vista (the whole file) signs it, it must be the listed one. b holds the result. */
+static int meta_matches(const WCHAR *path, const unsigned char want[32], unsigned char *b, DWORD *len)
+{
+    static const unsigned char zero_key[16];
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    unsigned char key[20], got[32];
+    unsigned hdr, tid, flags;
+    DWORD n = 0;
+    int way;
+    Sha s;
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    if (!ReadFile(f, b, 4096, &n, NULL)) n = 0;
+    CloseHandle(f);
+    if (n < 0x28 || memcmp(b + 20, "XCSF", 4)) return 0;
+    *len = n;
+    for (way = 0; way < 3; way++) {
+        if (way) {
+            memcpy(&hdr, b + 0x18, 4);
+            memcpy(&tid, b + 0x24, 4);
+            memcpy(&flags, b + 0x20, 4);
+            flags |= 1;
+            memcpy(b + 0x20, &flags, 4);
+            if (way == 2) hdr = n;
+            if (hdr <= 0x14 || hdr > n || !hmac_sha1(zero_key, 16, (unsigned char *)&tid, 4, key) ||
+                !hmac_sha1(key, 20, b + 0x14, hdr - 0x14, b)) return 0;
+        }
+        if (!sha_begin(&s)) return 0;
+        BCryptHashData(s.h, b, n, 0);
+        sha_end(&s, got);
+        if (!memcmp(got, want, 32)) return 1;
+    }
+    return 0;
+}
+
+static int write_whole(const WCHAR *dst, const unsigned char *b, DWORD n)
+{
+    WCHAR part[MAX_PATH];
+    HANDLE f;
+    DWORD w = 0;
+    int ok;
+    swprintf_s(part, MAX_PATH, L"%s.part", dst);
+    f = CreateFileW(part, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    ok = WriteFile(f, b, n, &w, NULL) && w == n;
+    CloseHandle(f);
+    if (ok) ok = MoveFileExW(part, dst, MOVEFILE_REPLACE_EXISTING) != 0;
+    if (!ok) DeleteFileW(part);
+    return ok;
+}
+
+static int is_meta(size_t k) { return !_stricmp(MZ_MANIFEST[k].path + 17, "ContentMeta.xbx"); }
+static void loose_dest(const WCHAR *data, const char *rel, WCHAR *out)
+{
+    WCHAR w[MAX_PATH];
+    rel_w(rel, w);
+    swprintf_s(out, MAX_PATH, L"%s\\TDATA\\4d530064\\$c\\%s", data, w);
+}
+
+static int from_files(const WCHAR *dir, const WCHAR *data)
+{
+    static LooseFile lf[FILES_MAX];
+    static unsigned char meta[MZ_N][4096];
+    static DWORD meta_len[MZ_N];
+    int from[MZ_N], n = 0, i, any = 0, whole = 0, disc_packs = 0;
+    size_t k, a, b;
+    WCHAR p[MAX_PATH], dst[MAX_PATH];
+    WIN32_FIND_DATAW fd;
+    HANDLE h;
+    swprintf_s(p, MAX_PATH, L"%s\\*", dir);
+    if ((h = FindFirstFileW(p, &fd)) == INVALID_HANDLE_VALUE) { printf("ERROR The files were not found.\n"); return 2; }
+    do {
+        char nm[MAX_PATH], *u;
+        if (n == FILES_MAX || (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, nm, sizeof nm, NULL, NULL);
+        if (!(u = strchr(nm, '_'))) continue;
+        swprintf_s(lf[n].path, MAX_PATH, L"%s\\%s", dir, fd.cFileName);
+        snprintf(lf[n].name, sizeof lf[n].name, "%s", u + 1);
+        lf[n].size = ((unsigned long long)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
+        lf[n].hashed = 0;
+        g_total += lf[n].size;
+        n++;
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    for (k = 0; k < MZ_N; k++) {
+        from[k] = -1;
+        for (i = 0; i < n && from[k] < 0; i++) {
+            if (lf[i].size != MZ_MANIFEST[k].size || _stricmp(lf[i].name, MZ_MANIFEST[k].path + 17)) continue;
+            if (is_meta(k)) {
+                if (meta_matches(lf[i].path, MZ_MANIFEST[k].sha256, meta[k], &meta_len[k])) from[k] = i;
+                continue;
+            }
+            if (!lf[i].hashed) lf[i].hashed = sha_of(lf[i].path, lf[i].sha) ? 1 : -1;
+            if (lf[i].hashed == 1 && !memcmp(lf[i].sha, MZ_MANIFEST[k].sha256, 32)) from[k] = i;
+        }
+        any |= from[k] >= 0 && strstr(MZ_MANIFEST[k].path, ".map") != NULL;
+    }
+    for (a = 0; a < MZ_N; a = b) {                  /* one package: the entries with the same folder */
+        int pass, have = 1;
+        for (b = a; b < MZ_N && !strncmp(MZ_MANIFEST[a].path, MZ_MANIFEST[b].path, 17); b++) have &= from[b] >= 0;
+        if (!have) continue;
+        for (pass = 0; pass < 2; pass++)            /* ContentMeta last: a package without it is not one yet */
+            for (k = a; k < b; k++) {
+                int ok;
+                if (is_meta(k) != pass) continue;
+                loose_dest(data, MZ_MANIFEST[k].path, dst);
+                if (!make_dirs_for(dst)) { printf("ERROR Could not write to the install folder.\n"); return 6; }
+                if (pass) {
+                    /* one already there is kept (see below), but for Uplift and District: theirs lists the maps' hashes */
+                    if (strncmp(MZ_MANIFEST[k].path, "4d530064000000a0", 16) && GetFileAttributesW(dst) != INVALID_FILE_ATTRIBUTES)
+                        continue;
+                    ok = write_whole(dst, meta[k], meta_len[k]);
+                } else if (file_matches(dst, MZ_MANIFEST[k].size, MZ_MANIFEST[k].sha256))
+                    continue;
+                else if (strstr(MZ_MANIFEST[k].path, ".map"))       /* each map is in one package only */
+                    ok = MoveFileExW(lf[from[k]].path, dst, MOVEFILE_REPLACE_EXISTING) != 0;
+                else {
+                    HANDLE in = CreateFileW(lf[from[k]].path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+                    ok = in != INVALID_HANDLE_VALUE && copy_checked(in, MZ_MANIFEST[k].size, MZ_MANIFEST[k].sha256, dst, 0) == 1;
+                    if (in != INVALID_HANDLE_VALUE) CloseHandle(in);
+                }
+                if (!ok) { printf("ERROR Could not write to the install folder.\n"); return 6; }
+            }
+        whole++;
+        if (MZ_MANIFEST[a].path[15] >= '1' && MZ_MANIFEST[a].path[15] <= '3') disc_packs++;
+    }
+    if (!whole) {
+        printf(any ? "ERROR Some map files are missing or damaged.\n" : "ERROR No map files were found.\n");
+        return any ? 5 : 4;
+    }
+    g_done = g_total;
+    progress();
+    if (disc_packs == 3) write_marker(data, 0);     /* all the Map Pack disc has */
+    printf("OK %d map packages\n", whole);
+    return 0;
+}
+
 int wmain(int argc, wchar_t **argv)
 {
     const WCHAR *source, *data, *extras = NULL;
@@ -593,8 +756,15 @@ int wmain(int argc, wchar_t **argv)
                "[--no-maps]\n");
         return 2;
     }
+    /* Android's app runs this again in one process: nothing of an earlier run stays */
+    if (g_img != INVALID_HANDLE_VALUE) { CloseHandle(g_img); g_img = INVALID_HANDLE_VALUE; }
+    memset(g_disc, 0, sizeof g_disc);
+    memset(g_want, 0, sizeof g_want);
+    g_done = g_total = 0;
+    g_src_dir[0] = 0;
     source = argv[1];
     data = argv[2];
+    if (argc > 3 && !wcscmp(argv[3], L"--files")) return from_files(source, data);   /* loose map files */
     snprintf(langs, sizeof langs, "en,%s", ui_lang_code());
     for (i = 3; i < argc; i++) {
         if (!wcscmp(argv[i], L"--videos") && i + 1 < argc) extras = argv[++i];

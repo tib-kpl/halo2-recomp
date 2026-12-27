@@ -13,6 +13,7 @@
 
 #ifndef NV2A_IDLE_BACKSTOP_NS
 #define NV2A_IDLE_BACKSTOP_NS 200000u
+static unsigned s_quiet;       /* waits in a row that ended with nothing to do (the waiting thread's own) */
 #endif
 #ifndef NV2A_IDLE_SPIN_PASSES
 #define NV2A_IDLE_SPIN_PASSES 64u
@@ -168,6 +169,11 @@ static int wait_once(void)
             abort();
         deadline.tv_sec += NV2A_IDLE_BACKSTOP_NS / 1000000000u;
         deadline.tv_nsec += NV2A_IDLE_BACKSTOP_NS % 1000000000u;
+#if defined(__ANDROID__)
+        /* a millisecond after 5 looks in a row that found nothing: the rest of a frame is slept, not looked through
+         * 5,000 times a second (battery, 2026-12-26) */
+        if (s_quiet >= 5) deadline.tv_nsec += 1000000 - NV2A_IDLE_BACKSTOP_NS;
+#endif
         if (deadline.tv_nsec >= 1000000000L) {
             deadline.tv_sec++;
             deadline.tv_nsec -= 1000000000L;
@@ -206,8 +212,10 @@ void nv2a_idle_wait_after_pass(int did_work)
         Sleep(0);
         return;
     }
-    if (did_work)
+    if (did_work) {
         s_spin_remaining = NV2A_IDLE_SPIN_PASSES;
+        s_quiet = 0;
+    }
     if (s_spin_remaining) {
         s_spin_remaining--;
         Sleep(0);
@@ -215,9 +223,9 @@ void nv2a_idle_wait_after_pass(int did_work)
     }
     s_waits++;
     if (wait_once())
-        s_events++;
+        s_events++, s_quiet = 0;
     else
-        s_timers++;
+        s_timers++, s_quiet++;
     now = GetTickCount();
     if (!s_last_report)
         s_last_report = now ? now : 1;

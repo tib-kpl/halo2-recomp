@@ -442,8 +442,14 @@ static void blend_object(uint32_t index, uint32_t handle, uint32_t data, double 
     uint32_t block = MEM32(data + OBJECT_NODE_BLOCK), size = block & 0xFFFFu, off = block >> 16;
     uint32_t nodes = size / NODE_BYTES, n = 3 + nodes * NODE_FLOATS, k, j;
     float alpha;
+    int same = 0;                       /* the very bytes checked before: most objects, most frames */
+    if (!(size % NODE_BYTES || nodes > MAX_NODES || off < 0x100u || off > 0x4000u || data + off + size > GUEST_HIGH_END) &&
+        o->handle == handle && o->data == data && o->nodes_off == off && o->n == n) {
+        obj_read(o, s_raw);
+        same = !memcmp(s_raw, o->cur, n * 4u);
+    }
     if (size % NODE_BYTES || nodes > MAX_NODES || off < 0x100u || off > 0x4000u ||
-        data + off + size > GUEST_HIGH_END || !looks_like_object(data, off, nodes)) {
+        data + off + size > GUEST_HIGH_END || (!same && !looks_like_object(data, off, nodes))) {
         if (o->handle) obj_forget(o);
         return;
     }
@@ -477,8 +483,7 @@ static void blend_object(uint32_t index, uint32_t handle, uint32_t data, double 
         return;
     }
     s_dbg_objects++;
-    obj_read(o, s_raw);
-    for (k = 0; k < n; k++)
+    for (k = 0; k < n && !same; k++)
         if (!isfinite(s_raw[k]))
             return;
     if (s_trackonly) {   /* test: watch only -- which skeletal objects change on frames with no new tick */
@@ -501,7 +506,7 @@ static void blend_object(uint32_t index, uint32_t handle, uint32_t data, double 
     /* A change is a new update. The tick counter is no help: it changes a
      * frame before the bodies move (measured 2026-11-23). Changes only in nodes
      * the game moves every frame are not. */
-    if (memcmp(s_raw, o->cur, n * 4u)) {
+    if (!same) {
         int update = memcmp(s_raw, o->cur, 12) != 0;
         for (j = 0; j < nodes; j++) {
             const float *a = s_raw + 3 + j * NODE_FLOATS, *b = o->cur + 3 + j * NODE_FLOATS;
@@ -857,14 +862,14 @@ static void restore_objects(void)
              * values, mark nothing. RECOMP_HALO2_INTERP_MIDFRAME=0 marks them (test). */
             uint32_t nn = (o->n - 3) / NODE_FLOATS, diff = 0;
             int midframe;
+            static uint8_t other[MAX_NODES + 1];
             for (j = 0; j < nn; j++)
-                diff += memcmp(g + j * NODE_FLOATS, o->shown + 3 + j * NODE_FLOATS, NODE_BYTES) != 0;
+                diff += other[j] = memcmp(g + j * NODE_FLOATS, o->shown + 3 + j * NODE_FLOATS, NODE_BYTES) != 0;
             midframe = s_midframe_rule && nn >= 4 && diff * 2 > nn;
             if (midframe)
                 s_dbg_midframe++;
             for (j = 0; j < nn; j++) {
-                const float *sh = o->shown + 3 + j * NODE_FLOATS;
-                if (!memcmp(g + j * NODE_FLOATS, sh, NODE_BYTES))
+                if (!other[j])
                     memcpy(g + j * NODE_FLOATS, o->cur + 3 + j * NODE_FLOATS, NODE_BYTES);
                 else {
                     s_dbg_kept++;                   /* rebuilt by the game during the frame (a turret aimed) */
@@ -1909,6 +1914,42 @@ blend:
     return alpha < 0.0f ? 0.0f : alpha;
 }
 
+/* The place of a player's eyes, evened out: 1 and the place to show in out, or 0 to leave it.
+ * GitHub issue #39: looking down and turning, the picture jumped sideways on every other frame (1, 19, 3, 25 pixels).
+ * The view turns on every frame, but the eyes sit out in front of the body when it bends, and that offset swings
+ * round with the body's pose, which the game makes with its updates: at 60 fps the eyes stood still on one frame
+ * and took a double step on the next. The offset from the body as it is drawn this frame is blended here, on its
+ * own; the body's own movement stays as it is. RECOMP_HALO2_INTERP_EYEPLACE=0 turns it off (test). */
+static unsigned s_dbg_eye_places;
+static int eye_place(const float *raw, const Obj *o, double now, float *out)
+{
+    static CamTrack track;
+    static uint32_t body;
+    static int on = -1;
+    const float *q;
+    float rel[3], a, d = 0;
+    int k, c;
+    if (on < 0) on = !(getenv("RECOMP_HALO2_INTERP_EYEPLACE") && getenv("RECOMP_HALO2_INTERP_EYEPLACE")[0] == '0');
+    if (!on || !o) return 0;
+    if (body != o->handle) { body = o->handle; memset(&track, 0, sizeof track); }
+    q = guest_floats(o->data + OBJECT_POSITION);
+    for (k = 0; k < 3; k++) rel[k] = raw[k] - q[k];
+    if (dist2(raw, q) > 2.25f) { track.valid = 0; return 0; }   /* seated: a place in the vehicle, not in the world */
+    a = track_part(&track, rel, 3, now);
+    if (a < 0.0f) return 0;
+    for (k = 0; k < 3; k++) {
+        track.shown[k] = track.prev[k] + (track.cur[k] - track.prev[k]) * a;
+        out[k] = q[k] + track.shown[k];
+        d += (out[k] - raw[k]) * (out[k] - raw[k]);
+    }
+    track.shown_frame = s_frame;
+    if (d > 0.2f * 0.2f) return 0;              /* no turn moves the eyes that far in an update */
+    if (s_cluster_rule && (c = point_cluster(raw)) != -2 && point_cluster(out) != c) return 0;
+    if (++s_dbg_eye_places % 1800u == 1u)
+        fprintf(stderr, "[INTERP] place of the eyes evened out: %u frames\n", s_dbg_eye_places);
+    return 1;
+}
+
 /* Blend the camera (CAM_FLOATS floats) at guest address va where it steps. */
 static void blend_camera_at(uint32_t va)
 {
@@ -1997,7 +2038,8 @@ static void blend_camera_at(uint32_t va)
             static float eye_prev[CAM_FLOATS - 3], eye_cur[CAM_FLOATS - 3], eye_next[CAM_FLOATS - 3], eye_raw[CAM_FLOATS - 3];
             static int eye_have, eye_pending;
             static uint32_t eye_va, eye_upd, eye_body_frame;
-            float *r = raw + 3, a = -1.0f;
+            float *r = raw + 3, a = -1.0f, place[3];
+            int placed;
             const Obj *o = NULL;
             uint32_t hdr = MEM32(PLAYERS_ARRAY_PTR);
             if (hdr >= 0x80000000u && hdr < GUEST_HIGH_END && MEM32(hdr + 0x2C) == DATA_ARRAY_SIG &&
@@ -2006,6 +2048,7 @@ static void blend_camera_at(uint32_t va)
                 if (unit != 0xFFFFFFFFu && idx < MAX_OBJECTS && s_obj[idx].handle == unit && s_obj[idx].cur && s_obj[idx].prev)
                     o = &s_obj[idx];
             }
+            placed = eye_place(raw, o, now, place);
             if (!eye_have || eye_va != va) {
                 memcpy(eye_prev, r, sizeof eye_prev);
                 memcpy(eye_cur, r, sizeof eye_cur);
@@ -2043,11 +2086,21 @@ static void blend_camera_at(uint32_t va)
                 memcpy(eye_prev, r, sizeof eye_prev);
                 memcpy(eye_cur, r, sizeof eye_cur);
                 eye_pending = 0;
+                if (placed) {
+                    memcpy(s_cam_shown, raw, sizeof raw);
+                    memcpy(s_cam_shown, place, sizeof place);
+                    memcpy(s_cam_raw, raw, sizeof raw);
+                    memcpy(guest_floats(va), s_cam_shown, sizeof s_cam_shown);
+                    s_cam_va = va;
+                    s_cam_moved = 1;
+                }
                 return;
             }
             if (a > 1.0f)
                 a = 1.0f;
             memcpy(s_cam_shown, raw, sizeof raw);
+            if (placed)
+                memcpy(s_cam_shown, place, sizeof place);
             for (k = 3; k < CAM_FLOATS; k++)
                 s_cam_shown[k] = eye_prev[k - 3] + (eye_cur[k - 3] - eye_prev[k - 3]) * a;
             normalize3(s_cam_shown + 3);
@@ -2444,7 +2497,147 @@ static void turn_hold_end(void)   /* after the draw: the game's own facing back 
         memcpy(guest_floats(s_hold_va2), s_hold_raw, sizeof s_hold_raw);
 }
 
+/* ---- the end of the player's own beam (GitHub issue #58, the Sentinel Beam)
+ *
+ * A held beam is a "liquid" (tag tdtl, kind 1): its records (header pointer at 0x4ECBEC, 0x110 bytes: time +4, tag +8,
+ * the weapon +0xC, end point +0x14) keep the place the last shot hit, set once an update, and the draw runs from the
+ * weapon to there. At 30 fps that place is dead on the crosshair (within 0.002 units, measured strafing). At 60 the
+ * frame it changes on still shows the player part of the way to the new update, in place (the blend) and in facing
+ * (turn_hold, the blend at the eyes): the end was up to 0.2 units and 2 degrees off to the side on every other frame.
+ * So for the length of an update the end is drawn where it was from the view that fired it, carried to the view that
+ * is drawn; after that it stays in the world, as the game has it. Only the beam of the player whose eyes this is. */
+#define LIQUID_ARRAY_PTR 0x4ECBECu
+#define LIQUID_SIZE      0x110u
+#define LIQUID_MAX       64u
+typedef struct {
+    float point[3];             /* the game's end point */
+    double t;                   /* host seconds when it changed */
+    float eye[3], fwd[3];       /* the game's view then */
+} BeamEnd;
+static BeamEnd s_beam[LIQUID_MAX];
+static struct { uint32_t va; float game[3], shown[3]; } s_beam_moved[LIQUID_MAX];
+static uint32_t s_beam_moved_n;
+
+static void beam_ends_restore(void)
+{
+    while (s_beam_moved_n) {
+        uint32_t i = --s_beam_moved_n;
+        float *g = guest_floats(s_beam_moved[i].va);
+        if (!memcmp(g, s_beam_moved[i].shown, 12))
+            memcpy(g, s_beam_moved[i].game, 12);
+    }
+}
+
+/* the object at the top of the tree `handle` hangs in (a weapon: who holds it); 0xFFFFFFFF if there is none */
+static uint32_t root_object(uint32_t handle)
+{
+    uint32_t hdr = MEM32(OBJECT_ARRAY_PTR), e, d, n;
+    if (hdr < 0x80000000u || hdr >= GUEST_HIGH_END || MEM32(hdr + 0x2C) != DATA_ARRAY_SIG)
+        return 0xFFFFFFFFu;
+    for (n = 0; n < 8; n++) {
+        if (handle == 0xFFFFFFFFu || (handle & 0xFFFFu) >= MAX_OBJECTS)
+            return 0xFFFFFFFFu;
+        e = MEM32(hdr + ARRAY_DATA) + (handle & 0xFFFFu) * 12u;
+        d = MEM32(e + 8);
+        if ((MEM32(e) & 0xFFFFu) != handle >> 16 || d < 0x80000000u || d >= GUEST_HIGH_END)
+            return 0xFFFFFFFFu;
+        if (MEM32(d + 0x14) == 0xFFFFFFFFu)         /* no parent */
+            return handle;
+        handle = MEM32(d + 0x14);
+    }
+    return 0xFFFFFFFFu;
+}
+
+/* `camera`: the view as it will be drawn; s_hold_raw: as the game made it */
+static void beam_ends(uint32_t camera)
+{
+    static int rule = -1;
+    uint32_t hdr = MEM32(LIQUID_ARRAY_PTR), data, i, k;
+    double now;
+    beam_ends_restore();                            /* the view before this one (split screen) */
+    if (rule < 0) {
+        const char *e = getenv("RECOMP_HALO2_INTERP_BEAM");     /* 0 leaves the ends alone (test) */
+        rule = !(e && *e == '0');
+    }
+    if (!rule || camera < 0x10000u || camera >= GUEST_HIGH_END ||
+        hdr < 0x80000000u || hdr >= GUEST_HIGH_END || MEM32(hdr + 0x2C) != DATA_ARRAY_SIG)
+        return;
+    data = MEM32(hdr + ARRAY_DATA);
+    if (data < 0x80000000u || data + LIQUID_MAX * LIQUID_SIZE > GUEST_HIGH_END)
+        return;
+    now = now_seconds();
+    for (i = 0; i < LIQUID_MAX; i++) {
+        uint32_t rec = data + i * LIQUID_SIZE, tag, root;
+        const float *cam = guest_floats(camera), *f = cam + 3;
+        BeamEnd *b = &s_beam[i];
+        const Obj *o;
+        float q[3], v[3], eye[3], ax[3], c, s2, d, l;
+        if (!(MEM32(rec) & 0xFFFFu) || !(MEM8(rec + 2) & 1) || !(getf(rec + 4) > 0.0f))
+            continue;
+        tag = tag_data(MEM32(rec + 8));
+        if (tag < 0x80000000u || tag >= GUEST_HIGH_END || MEM16(tag + 2) != 1)
+            continue;
+        memcpy(q, guest_floats(rec + 0x14), sizeof q);
+        if (!isfinite(q[0]) || !isfinite(q[1]) || !isfinite(q[2]))
+            continue;
+        root = root_object(MEM32(rec + 0xC));
+        if (root == 0xFFFFFFFFu)
+            continue;
+        o = &s_obj[root & 0xFFFFu];
+        /* the eyes at the update: the drawn body is behind by shown - cur */
+        memcpy(eye, s_hold_raw, sizeof eye);
+        if (o->handle == root && o->moved)
+            for (k = 0; k < 3; k++)
+                eye[k] += o->cur[k] - o->shown[k];
+        {   /* another player's or an enemy's beam: left as it is */
+            const float *bp = guest_floats(MEM32(MEM32(MEM32(OBJECT_ARRAY_PTR) + ARRAY_DATA) + (root & 0xFFFFu) * 12u + 8) + OBJECT_POSITION);
+            float dx = bp[0] - cam[0], dy = bp[1] - cam[1], dz = bp[2] - cam[2];
+            if (dx * dx + dy * dy > 0.5f * 0.5f || dz > 0.3f || dz < -1.2f)
+                continue;
+        }
+        if (memcmp(q, b->point, sizeof q)) {        /* a new shot */
+            memcpy(b->point, q, sizeof q);
+            memcpy(b->eye, eye, sizeof b->eye);
+            memcpy(b->fwd, s_hold_raw + 3, sizeof b->fwd);
+            b->t = now;
+        }
+        if (now - b->t > 1.0 / 30.0)
+            continue;
+        /* v: the end from the eyes that fired; turned the way the view turned since (b->fwd -> f) */
+        for (k = 0; k < 3; k++) v[k] = q[k] - b->eye[k];
+        ax[0] = b->fwd[1] * f[2] - b->fwd[2] * f[1];
+        ax[1] = b->fwd[2] * f[0] - b->fwd[0] * f[2];
+        ax[2] = b->fwd[0] * f[1] - b->fwd[1] * f[0];
+        c = b->fwd[0] * f[0] + b->fwd[1] * f[1] + b->fwd[2] * f[2];
+        s2 = ax[0] * ax[0] + ax[1] * ax[1] + ax[2] * ax[2];
+        l = dist2(cam, b->eye);
+        if (!(c > 0.9f) || !(l < 1.0f))             /* a cut or a jump, not a step of one update */
+            continue;
+        if (s2 > 1e-12f) {                          /* v c + ax x v + ax (ax . v) / (1 + c) */
+            float w[3];
+            d = (ax[0] * v[0] + ax[1] * v[1] + ax[2] * v[2]) / (1.0f + c);
+            w[0] = v[0] * c + ax[1] * v[2] - ax[2] * v[1] + ax[0] * d;
+            w[1] = v[1] * c + ax[2] * v[0] - ax[0] * v[2] + ax[1] * d;
+            w[2] = v[2] * c + ax[0] * v[1] - ax[1] * v[0] + ax[2] * d;
+            memcpy(v, w, sizeof v);
+        }
+        s_beam_moved[s_beam_moved_n].va = rec + 0x14;
+        memcpy(s_beam_moved[s_beam_moved_n].game, q, sizeof q);
+        for (k = 0; k < 3; k++) q[k] = cam[k] + v[k];
+        memcpy(s_beam_moved[s_beam_moved_n].shown, q, sizeof q);
+        memcpy(guest_floats(rec + 0x14), q, sizeof q);
+        s_beam_moved_n++;
+    }
+}
+
+static void view_render(uint32_t camera, uint32_t camera2, uint32_t bounds);
 void h2_interp_view_render(uint32_t camera, uint32_t camera2, uint32_t bounds)
+{
+    view_render(camera, camera2, bounds);
+    beam_ends(camera);
+}
+
+static void view_render(uint32_t camera, uint32_t camera2, uint32_t bounds)
 {
     int seated = 0;
     quarter_bounds_centre(camera, bounds);
@@ -2779,6 +2972,14 @@ void h2_interp_render_begin(void)
 static unsigned s_note_obj, s_note_pts, s_note_cam, s_note_chg, s_note_late, s_note_cut, s_note_snap, s_note_fpcut;
 static void clip_note_reset(void) { s_note_obj = s_note_pts = s_note_cam = s_note_chg = s_note_late = s_note_cut = s_note_snap = s_note_fpcut = 0; }
 
+/* The note is only read by test clips (recomp_clip.c). */
+static int clip_on(void)
+{
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RECOMP_CLIP"); on = e && e[0] == '1'; }
+    return on;
+}
+
 static void clip_note(void)
 {
     uint32_t hdr = MEM32(PLAYERS_ARRAY_PTR), objs = MEM32(OBJECT_ARRAY_PTR);
@@ -2833,13 +3034,15 @@ static void clip_note(void)
 void h2_interp_render_end(void)
 {
     phase_probe('E');
+    beam_ends_restore();
     turn_hold_end();
     if (s_on <= 0) {
         if (s_on == 0 && !g_rclip_note[0])
             snprintf(g_rclip_note, sizeof g_rclip_note, "smoothing off (RECOMP_HALO2_INTERP not set)");
         return;
     }
-    {   /* objects the blend left alone that the game changed after the update hook */
+    if (clip_on()) {   /* test clips' note: objects the blend left alone that the game changed after the update hook.
+                        * Every object copied and compared each frame: 5% of the game's thread on a tablet (2026-12-25) */
         uint32_t i;
         for (i = 0; i < MAX_OBJECTS; i++) {
             const Obj *o = &s_obj[i];
@@ -2850,7 +3053,7 @@ void h2_interp_render_end(void)
             }
         }
     }
-    clip_note();
+    if (clip_on()) clip_note();
     {
         double t0 = now_seconds();
         restore_objects();

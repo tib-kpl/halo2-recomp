@@ -340,7 +340,7 @@ void nv2a_pfb_flush_wait(volatile uint32_t *reg,
                          Nv2aPfbFlushSafePoint safe_point)
 {
     int diagnostic;
-    DWORD started, last;
+    DWORD started, last, seen;
     if (!reg || !safe_point) {
         fprintf(stderr, "[PFB-WAIT] flush register and safe point are required\n");
         abort();
@@ -352,7 +352,7 @@ void nv2a_pfb_flush_wait(volatile uint32_t *reg,
 
     counter_increment(&s_waits);
     diagnostic = InterlockedCompareExchange(&s_wait_diag, 0, 0) == 1;
-    started = last = GetTickCount();
+    started = last = seen = GetTickCount();
     while ((uint32_t)InterlockedCompareExchange((volatile LONG *)reg, 0, 0)
            & NV2A_PFB_FLUSH_BUSY_MASK) {
         enum PfbWake wake = pfb_flush_wait_once();
@@ -371,6 +371,11 @@ void nv2a_pfb_flush_wait(volatile uint32_t *reg,
         if ((uint32_t)InterlockedCompareExchange((volatile LONG *)reg, 0, 0)
             & NV2A_PFB_FLUSH_BUSY_MASK) {
             DWORD now = GetTickCount();
+            /* These checks run every few ms, so a long gap between two of them means the whole program stood still:
+             * Android freezes an app that is behind another one, a PC sleeps. That time is not the GPU's: counted,
+             * coming back to the game after 30 s ended it here (2026-12-23). */
+            if ((DWORD)(now - seen) > 1000u) { started += now - seen; last += now - seen; }
+            seen = now;
             if ((DWORD)(now - started) >= NV2A_PFB_WAIT_LIMIT_MS) {
                 fprintf(stderr, "[PFB-WAIT] acknowledgement timed out after %lu ms:"
                                 " register=%08X last_flip_hold=%ld; busy bit remains set\n",
@@ -425,4 +430,29 @@ int nv2a_pfb_flush_ack(volatile uint32_t *reg, int flip_held)
         signal_ack();
     }
     return 1;
+}
+
+static volatile LONG s_fence_waiting;
+
+void nv2a_fence_wait(volatile uint32_t *word, uint32_t newest, uint32_t behind)
+{
+    int spins;
+
+    if (!word || InterlockedCompareExchange(&s_enabled, 0, 0) != 1)
+        return;
+    for (spins = 0; spins < 200; spins++)       /* often it is there already, or a moment away */
+        if (newest - *word <= behind)
+            return;
+    InterlockedExchange(&s_fence_waiting, 1);
+    /* A fence published between the look and the sleep costs the 200 us of the
+     * wait's own timer, no more. */
+    while (newest - (uint32_t)InterlockedCompareExchange((volatile LONG *)word, 0, 0) > behind)
+        pfb_flush_wait_once();
+    InterlockedExchange(&s_fence_waiting, 0);
+}
+
+void nv2a_fence_published(void)
+{
+    if (InterlockedCompareExchange(&s_fence_waiting, 0, 0))
+        signal_ack();
 }

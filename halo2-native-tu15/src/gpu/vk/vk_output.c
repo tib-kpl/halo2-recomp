@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include <sys/stat.h>
 #include <time.h>
 #ifdef __ANDROID__
@@ -22,6 +23,7 @@
 #include <dlfcn.h>
 #endif
 #include "vk_core.h"
+#include "vk_cmdq.h"
 #include "vk_output.h"
 #include "vk_overlay.h"
 
@@ -43,7 +45,9 @@ static uint64_t s_frames;
 /* ======================================================================== */
 /* the window                                                               */
 /* ======================================================================== */
-#define MAX_SC 8
+/* Android's window queue has 64 places at most. It was 8: a phone whose driver makes more images than asked for
+ * (a Helio G100 at 120 Hz: 11, #62) crashed when it handed out the ninth, whose handle was never read. */
+#define MAX_SC 64
 static pthread_mutex_t s_win_lock = PTHREAD_MUTEX_INITIALIZER;
 static void *s_win_new;             /* set by the app */
 static int s_win_changed;
@@ -57,6 +61,15 @@ static uint32_t s_sc_n;
 static VkSemaphore s_acquired[MAX_SC], s_rendered[MAX_SC];
 static uint32_t s_sem_i;
 static int s_sc_broken;
+/* The player's resolution changed in the menu (app_menu.c): the window's picture follows it, or a sharper picture was
+ * squeezed through the old window until the next start. The automatic resolution's own steps leave it alone. */
+static volatile float s_sc_scale;
+void vkr_output_set_scale(float scale)
+{
+    if (scale == s_sc_scale) return;
+    s_sc_scale = scale;
+    s_sc_broken = 1;
+}
 
 void vkr_output_set_window(void *native_window)
 {
@@ -199,9 +212,12 @@ static int create_swapchain(void)
     {   /* VKR_SC_HEIGHT (default 480 x RECOMP_GPU_SCALE; 0 = the window's own size): the swapchain at the game's
          * height, the window's shape. The display hardware scales it to the window, so the frame is copied as it
          * is instead of drawn up to the screen size first (that pass was 13-24% of the GPU's frame on the
-         * Adreno 619 and Mali-G57, 2026-12-11). */
+         * Adreno 619 and Mali-G57, 2026-12-11). The scale is read with its fraction: cut to whole numbers, a
+         * 1080p screen's 2.25x was shown through a 960-line window (until 2026-12-26). */
         const char *e = getenv("VKR_SC_HEIGHT"), *sc = getenv("RECOMP_GPU_SCALE");
-        long want = e ? strtol(e, NULL, 10) : 480L * (sc && atoi(sc) > 1 ? atoi(sc) : 1);
+        long want = e ? strtol(e, NULL, 10) : 0;
+        double k = s_sc_scale > 0.0f ? s_sc_scale : sc ? atof(sc) : 1.0;
+        if (!e) want = (long)(480.0 * (k > 1.0 ? k : 1.0) + 0.5);
         if (want > 0 && (uint32_t)want < s_sc_extent.height) {
             uint32_t w = (uint32_t)(((uint64_t)s_sc_extent.width * (uint64_t)want + s_sc_extent.height / 2) /
                                     s_sc_extent.height);
@@ -233,14 +249,19 @@ static int create_swapchain(void)
         return 0;
     }
     n = MAX_SC;
-    vkGetSwapchainImagesKHR(vkr.dev, s_sc, &n, s_sc_img);
+    if (vkGetSwapchainImagesKHR(vkr.dev, s_sc, &n, s_sc_img) != VK_SUCCESS || !n) {
+        OUT_LOG("cannot read the swapchain's images (%u)\n", n);
+        vkDestroySwapchainKHR(vkr.dev, s_sc, NULL);
+        s_sc = VK_NULL_HANDLE;
+        return 0;
+    }
     s_sc_n = n;
     for (i = 0; i < MAX_SC; i++) {
         vkCreateSemaphore(vkr.dev, &sci, NULL, &s_acquired[i]);
         vkCreateSemaphore(vkr.dev, &sci, NULL, &s_rendered[i]);
     }
-    OUT_LOG("window %ux%u, %u images, format %d, VSync %s\n", s_sc_extent.width, s_sc_extent.height, s_sc_n,
-            (int)s_sc_format, ci.presentMode == VK_PRESENT_MODE_FIFO_KHR ? (s_vsync ? "on" : "on (no other mode here)")
+    OUT_LOG("window %ux%u, %u images (asked %u, screen %u-%u), format %d, VSync %s\n", s_sc_extent.width, s_sc_extent.height,
+            s_sc_n, ci.minImageCount, caps.minImageCount, caps.maxImageCount, (int)s_sc_format, ci.presentMode == VK_PRESENT_MODE_FIFO_KHR ? (s_vsync ? "on" : "on (no other mode here)")
                               : ci.presentMode == VK_PRESENT_MODE_MAILBOX_KHR ? "off (mailbox)" : "off (immediate)");
     return 1;
 }
@@ -362,22 +383,83 @@ void vkr_output_set_hcrop(float z) { s_hcrop = z >= 1.0f && z <= 2.0f ? z : 1.0f
  * GPU work ended: on a 120 Hz screen one in four came a refresh early or late (Galaxy S23+, 2026-12-22), which looks
  * like stutter at a steady rate. So each frame names the refresh it is meant for: the last one's plus the game's
  * step, moved by a refresh only when the frame would miss it, or has long been waiting for it.
+ * The refreshes come from the times earlier frames really were shown (vkGetPastPresentationTimingGOOGLE): the rate a
+ * screen reports is its nominal one (Retroid Pocket 6, 2026-12-26: 16.67 and 8.33 ms reported, 16.73 and 8.37 real),
+ * and frames counted by that slid past the refreshes, a frame shown twice every few seconds and up to a refresh of
+ * delay. They are also handed to the game's vblank clock (kernel_bridge.c, "locked to the screen's refresh"), so the
+ * game makes exactly one frame a refresh at 60 Hz, one in two at 120.
  * VKR_PACE=0 turns it off. Returns 0 when the frame is to be shown as soon as it can be. */
+static int s_pace_on;           /* the driver tells when frames were shown */
+static int s_pace_skip;         /* this many frames are not shown, to take a refresh of delay back at 60 Hz */
+void xbox_DisplayVsyncNote(uint64_t now_ns) __attribute__((weak));
+void xbox_DisplayFlipNote(uint64_t now_ns) __attribute__((weak));
+static struct { double at, period; uint64_t newest; unsigned seen; } s_grid;    /* the screen's refreshes, ns */
+static void grid_shown(uint64_t t, double nominal)
+{
+    double n, e;
+    if (s_grid.period <= 0.0 || s_grid.period > nominal * 1.02 || s_grid.period < nominal * 0.98) {
+        s_grid.period = nominal; s_grid.seen = 0;       /* the first, or another refresh rate */
+    }
+    if (t <= s_grid.newest && s_grid.seen) return;
+    if (!s_grid.seen || t > s_grid.newest + 500000000ull) { /* the first, or after a pause: the rate is kept */
+        s_grid.at = (double)t; s_grid.newest = t; s_grid.seen++;
+        return;
+    }
+    n = floor(((double)t - s_grid.at) / s_grid.period + 0.5);
+    if (n < 1.0) n = 1.0;
+    e = (double)t - (s_grid.at + n * s_grid.period);
+    if (fabs(e) > s_grid.period * 0.35) {               /* not where any refresh should be */
+        s_grid.at = (double)t; s_grid.newest = t; s_grid.seen = 1;
+        return;
+    }
+    s_grid.seen++;
+    s_grid.period += e / n * (s_grid.seen < 60 ? 0.08 : 0.01);
+    s_grid.at += n * s_grid.period + e * 0.2;
+    s_grid.newest = t;
+}
+/* the refreshes up to now to the game's vblank clock, as a 60 Hz screen's: every second one of a 120 Hz screen */
+static void grid_to_vblank(uint64_t now, uint64_t flip)
+{
+    static double noted;
+    double m = floor(16683333.0 / s_grid.period + 0.5), p, last;
+    int i;
+    if (!xbox_DisplayVsyncNote || !xbox_DisplayFlipNote) return;
+    if (m < 1.0) m = 1.0;
+    p = m * s_grid.period;
+    if (s_grid.seen < 120) { noted = 0; return; }
+    if (noted <= 0.0 || (double)now - noted > 20.0 * p || (double)now < noted) noted = s_grid.at - p;
+    else {      /* stay on the grid as it is corrected */
+        double off = s_grid.at - noted, r = off - floor(off / s_grid.period + 0.5) * s_grid.period;
+        noted += r;
+    }
+    for (i = 0; i < 20 && (last = noted + p) <= (double)now; i++) {
+        noted = last;
+        xbox_DisplayVsyncNote((uint64_t)noted);
+    }
+    xbox_DisplayFlipNote(flip);
+}
 static uint64_t pace(void)
 {
-    static int on = -1, early;
+    static int on = -1;
+    static unsigned early, calm = 600, skipped, dropped;
+    static uint32_t shown_id;
     static PFN_vkGetRefreshCycleDurationGOOGLE get;
-    static uint64_t refresh, last;
+    static PFN_vkGetPastPresentationTimingGOOGLE past;
+    static uint64_t refresh;
+    static double last;
     static unsigned frames;
     extern int g_halo2_single_vblank;
     struct timespec ts;
-    uint64_t now, want, need;
+    uint64_t now, need;
+    double want, first, p;
     unsigned k;
     if (on < 0) {
         const char *e = getenv("VKR_PACE");
         get = (PFN_vkGetRefreshCycleDurationGOOGLE)vkGetDeviceProcAddr(vkr.dev, "vkGetRefreshCycleDurationGOOGLE");
-        on = !(e && e[0] == '0') && get && vkr_has_ext(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
+        past = (PFN_vkGetPastPresentationTimingGOOGLE)vkGetDeviceProcAddr(vkr.dev, "vkGetPastPresentationTimingGOOGLE");
+        on = !(e && e[0] == '0') && get && past && vkr_has_ext(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
         OUT_LOG("even frame times %s\n", on ? "on" : "off");
+        s_pace_on = on;
     }
     if (!on) return 0;
     if (!(frames++ % 60)) {     /* the refresh rate can change in play */
@@ -387,24 +469,87 @@ static uint64_t pace(void)
                 OUT_LOG("screen refresh %.2f ms\n", d.refreshDuration / 1e6);
             refresh = d.refreshDuration;
         }
+        if (frames % 3600 == 1 && s_grid.seen > 120) OUT_LOG("screen refresh really %.3f ms\n", s_grid.period / 1e6);
     }
     if (!refresh) return 0;
+    {   /* when the last frames were shown */
+        VkPastPresentationTimingGOOGLE t[16];
+        uint32_t n = 16, i;
+        VkResult r = past(vkr.dev, s_sc, &n, t);
+        if (r == VK_SUCCESS || r == VK_INCOMPLETE)
+            for (i = 0; i < n; i++)
+                if (t[i].actualPresentTime) {
+                    grid_shown(t[i].actualPresentTime, (double)refresh);
+                    if (t[i].presentID > shown_id) {
+                        if (shown_id && t[i].presentID - shown_id > 1 && t[i].presentID - shown_id < 8) dropped++;
+                        shown_id = t[i].presentID;
+                    }
+                }
+    }
     clock_gettime(CLOCK_MONOTONIC, &ts);
     now = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
-    k = (unsigned)((g_halo2_single_vblank ? 16683333ull : 33366667ull) + refresh / 2) / (unsigned)refresh;
+    if (!s_grid.seen) return 0;
+    if (s_grid.newest + 2000000000ull < now) { last = 0; return 0; }        /* no times: after a pause, or none here */
+    p = s_grid.period;
+    k = (unsigned)((g_halo2_single_vblank ? 16683333.0 : 33366667.0) / p + 0.5);
     if (k < 1) k = 1;
-    {   /* the GPU has this long before its refresh, at least */
-        double g = vkr_gpu_ms();
-        need = (uint64_t)((g > 0.0 && g < 40.0 ? g : 8.0) * 1e6) + 3000000ull;
+    {   /* a refresh the game's step is no multiple of (90, 144 Hz): held to two each, 60 frames a second became 45 */
+        double step = g_halo2_single_vblank ? 16683333.0 : 33366667.0;
+        if (fabs(k * p - step) > step * 0.1) { last = 0; return 0; }
     }
-    want = last + k * refresh;
-    if (want + 200000000ull < now || want > now + 200000000ull) want = now + need;  /* the first, or after a pause */
-    while (want < now + need) { want += refresh; early = 0; }
-    if (want > now + need + refresh + refresh / 2) {
-        if (++early > 30) { want -= refresh; early = 0; }
+    {   /* The GPU has this long before its refresh, at least: the longest frame of late, and the compositor's own time,
+         * for it takes a frame only when it is done 4 ms (120 Hz) or 7 ms (60 Hz) before the refresh. One done later
+         * is not shown at all when the next is ready by then, and nothing says so but its missing number: with 3 ms
+         * kept, up to 23 of 300 frames went that way in fights (Retroid Pocket 6, 2026-12-26). Each one seen adds a
+         * millisecond, which goes again over the next minute. */
+        static double peak, extra;
+        double g = vkr_gpu_ms();
+        if (!(g > 0.0 && g < 40.0)) g = 8.0;
+        peak = g > peak ? g : peak - (peak - g) * 0.004;
+        if (dropped) {
+            extra += dropped;
+            if (extra > 8.0) extra = 8.0;
+            if (getenv("VKR_PACE_LOG")) OUT_LOG("pace: %u frame(s) not shown, %.1f ms kept more\n", dropped, extra);
+            dropped = 0;
+        } else if (extra > 0.0) extra -= 1.0 / 3600;
+        need = (uint64_t)((peak + (p < 12e6 ? 5.0 : 8.0) + extra) * 1e6);
+    }
+    grid_to_vblank(now, now + need);
+    first = s_grid.at + ceil(((double)(now + need) - s_grid.at) / p) * p;    /* the first refresh it can make */
+    if (last > 0.0) last = s_grid.at + floor((last - s_grid.at) / p + 0.5) * p;
+    want = last + k * p;
+    {   /* VKR_PACE_LOG=1: once in 300 frames */
+        static int lg = -1;
+        if (lg < 0) lg = getenv("VKR_PACE_LOG") != NULL;
+        if (lg && frames % 300 == 0)
+            OUT_LOG("pace: step %u refresh %.3f ms seen %u, newest shown %.1f ms ago, want %.1f first %.1f need %.1f\n", k, p / 1e6,
+                    s_grid.seen, ((double)now - (double)s_grid.newest) / 1e6, (want - (double)now) / 1e6,
+                    (first - (double)now) / 1e6, need / 1e6);
+    }
+    {   /* VKR_PACE_LOG=1: each frame that missed its refresh, with the time since the frame before it */
+        static int lg = -1;
+        static uint64_t before;
+        if (lg < 0) lg = getenv("VKR_PACE_LOG") != NULL;
+        if (lg && last > 0.0 && want < first - p * 0.5)
+            OUT_LOG("pace: late by %.1f ms, need %.1f, %.1f ms since the last frame\n", (first - want) / 1e6, need / 1e6,
+                    ((double)now - (double)before) / 1e6);
+        before = now;
+    }
+    if (skipped && last > 0.0 && want < first - p * 0.5 && frames - skipped < 1800 && calm < 7200)
+        calm *= 2;                      /* late again soon after a frame was left out: the delay was needed */
+    if (last <= 0.0 || want < first - p * 0.5 || want > first + 200e6) { want = first; early = 0; }
+    /* waiting a refresh or more longer than it needs, for 45 frames in a row: a refresh sooner from here. At a frame a
+     * refresh only a frame left out brings it forward, which shows: after 10 calm seconds, and later each time that
+     * proves too soon (every 45 frames, 3% of a fight's frames were shown twice, Retroid Pocket 6, 2026-12-26). */
+    if (want > first + p * (p < 12e6 ? 1.5 : 0.5)) {
+        if (++early > (k > 1 || want > first + p * 1.5 ? 45u : calm)) {
+            early = 0;
+            if (k > 1) want -= p;
+            else { s_pace_skip = 1; skipped = frames; if (getenv("VKR_PACE_LOG")) OUT_LOG("pace: a frame left out\n"); }
+        }
     } else early = 0;
     last = want;
-    return want - refresh / 4;  /* shown at the first refresh not before this */
+    return (uint64_t)(want - p * 0.5);  /* shown at the first refresh not before this */
 }
 #endif
 
@@ -425,6 +570,9 @@ static int present_window(VkrImage *img, uint32_t w, uint32_t h)
     int32_t ow, oh, ox, oy;
     double t0;
 
+#if defined(__ANDROID__) && defined(VK_GOOGLE_display_timing)
+    if (s_pace_skip) { s_pace_skip = 0; return 1; }
+#endif
     t0 = vkr_t0();
     r = vkAcquireNextImageKHR(vkr.dev, s_sc, UINT64_MAX, s_acquired[i], VK_NULL_HANDLE, &idx);
     vkr_t1(VKR_T_PRESENT, t0);
@@ -446,6 +594,13 @@ static int present_window(VkrImage *img, uint32_t w, uint32_t h)
     oh = (int32_t)(h * s + 0.5f);
     ox = ((int32_t)s_sc_extent.width - ow) / 2;
     oy = ((int32_t)s_sc_extent.height - oh) / 2;
+    {   /* the sizes, whenever they change: the same twice when nothing is scaled */
+        static uint32_t lw, lh; static int32_t lo, lq;
+        if (w != lw || h != lh || ow != lo || oh != lq) {
+            OUT_LOG("picture %ux%u shown at %dx%d in the %ux%u window\n", w, h, ow, oh, s_sc_extent.width, s_sc_extent.height);
+            lw = w; lh = h; lo = ow; lq = oh;
+        }
+    }
     memset(&b, 0, sizeof b);
     b.srcSubresource.aspectMask = b.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     b.srcSubresource.layerCount = b.dstSubresource.layerCount = 1;
@@ -487,8 +642,13 @@ overlays:
     pi.pSwapchains = &s_sc;
     pi.pImageIndices = &idx;
 #if defined(__ANDROID__) && defined(VK_GOOGLE_display_timing)
-    when.presentID = 0;
-    if ((when.desiredPresentTime = pace()) != 0) {
+    {   /* numbered, so a frame the compositor left out is known (pace) */
+        static uint32_t id;
+        if (!++id) id = 1;
+        when.presentID = id;
+    }
+    when.desiredPresentTime = pace();
+    if (s_pace_on) {            /* also with no time asked (0): the driver then still tells when it was shown */
         pt.swapchainCount = 1;
         pt.pTimes = &when;
         pi.pNext = &pt;

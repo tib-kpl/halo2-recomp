@@ -46,8 +46,10 @@ void xbox_InputKeyboardBindings(struct InputBindings *b);
 extern volatile LONG g_h2_input_kind;   /* overrides/xinput_device.c */
 int g_h2_button_prompts;                /* settings.c: 0 auto, 1 Xbox, 2 PlayStation, 3 Nintendo, 4 keyboard */
 
-enum { ST_XBOX, ST_PS, ST_NIN, ST_KEY, ST_PS5, ST_JOY, ST_COUNT };   /* ST_PS5: PlayStation icons, DualSense picture;
-                                                                        * ST_JOY: Nintendo icons, Joy-Con picture */
+enum { ST_XBOX, ST_PS, ST_NIN, ST_KEY, ST_PS5, ST_JOY, ST_RETRO, ST_COUNT };   /* ST_PS5: PlayStation icons, DualSense picture;
+                                                                        * ST_JOY: Nintendo icons, Joy-Con picture;
+                                                                        * ST_RETRO: a Retroid handheld in its Retro
+                                                                        * style: the letters as printed, A on the right */
 
 static volatile uint32_t s_char, s_font;
 static int s_style_drawn = ST_XBOX;     /* the style the cached icons are in */
@@ -61,6 +63,7 @@ static int style_now(void)
     case 4: return ST_KEY;
     case 5: return ST_PS5;
     case 6: return ST_JOY;
+    case 7: return ST_RETRO;
     default: break;
     }
     switch (g_h2_input_kind) {
@@ -69,6 +72,7 @@ static int style_now(void)
     case 3: return ST_KEY;
     case 4: return ST_PS5;
     case 5: return ST_JOY;
+    case 6: return ST_RETRO;
     default: return ST_XBOX;
     }
 }
@@ -118,7 +122,7 @@ void h2_btn_char(uint32_t ch, uint32_t font)
         s_style_drawn = st;
         glyph_cache_flush();
         fprintf(stderr, "[BUTTONS] prompts now in the %s style\n",
-                st == ST_PS ? "PlayStation" : st == ST_PS5 ? "PlayStation 5" : st == ST_JOY ? "Joy-Con" : st == ST_NIN ? "Nintendo" : st == ST_KEY ? "keyboard" : "Xbox");
+                st == ST_PS ? "PlayStation" : st == ST_PS5 ? "PlayStation 5" : st == ST_JOY ? "Joy-Con" : st == ST_RETRO ? "Retro" : st == ST_NIN ? "Nintendo" : st == ST_KEY ? "keyboard" : "Xbox");
     }
     if (now - s_tick >= 50) {          /* the Button Layout screen's labels, in whichever map is loaded */
         s_tick = now;
@@ -449,6 +453,7 @@ int h2_btn_key_label(int control, char *out, size_t n)
 static int draw_icon(uint32_t ch, int st, int w, int h)
 {
     static const char *nin_face[4] = { "B", "A", "Y", "X" };   /* by position: south, east, west, north */
+    static const char *retro_face[4] = { "A", "B", "X", "Y" };  /* the button printed A sends A */
     char lab[8];
     int c = code_control(ch);
     if (st == ST_PS5)
@@ -464,6 +469,19 @@ static int draw_icon(uint32_t ch, int st, int w, int h)
         key_cap(lab);
         return 1;
     }
+    if (st == ST_RETRO)
+        switch (ch) {
+        case 0xE100: case 0xE101: case 0xE102: case 0xE103: round_label(retro_face[ch - 0xE100]); return 1;
+        case 0xE104: round_label("L1"); return 1;
+        case 0xE105: round_label("R1"); return 1;
+        case 0xE106: pill_label("L2"); return 1;
+        case 0xE107: pill_label("R2"); return 1;
+        case 0xE10C: pill_label("ST"); return 1;            /* Start, Select */
+        case 0xE10D: pill_label("SE"); return 1;
+        case 0xE10E: pill_label("L3"); return 1;
+        case 0xE10F: pill_label("R3"); return 1;
+        default: return 0;
+        }
     switch (ch) {
     case 0xE100: case 0xE101: case 0xE102: case 0xE103:
         if (st == ST_PS) ps_face((int)(ch - 0xE100)); else round_label(nin_face[ch - 0xE100]);
@@ -504,7 +522,7 @@ static void dump_glyph(uint32_t ch, uint32_t font, int st, const uint16_t *px, i
 {
     static uint8_t seen[0x200][8][ST_COUNT];           /* U+E000..U+E1FF, fonts 0-7, styles */
     char root[MAX_PATH], rel[96], p[MAX_PATH];
-    static const char *sn[ST_COUNT] = { "xbox", "ps", "nin", "key", "ps5", "joy" };
+    static const char *sn[ST_COUNT] = { "xbox", "ps", "nin", "key", "ps5", "joy", "retro" };
     unsigned f = font > 7 ? 7 : font;
     const int S = 4;
     int W = w * S, H = h * S, x, y;
@@ -540,6 +558,11 @@ static void dump_glyph(uint32_t ch, uint32_t font, int st, const uint16_t *px, i
         }
     fclose(fp);
 }
+
+/* Counts up right before and right after sub_0001F5A0 writes a letter into the glyph cache (gen patch 64, sub_0001F470):
+ * the renderer compares that texture again only once this moved (get_texture, vk/port/part4.c). */
+volatile LONG g_h2_glyph_writes;
+void h2_glyph_written(void) { InterlockedIncrement(&g_h2_glyph_writes); }
 
 /* loc_0001F926 in sub_0001F5A0: buf = the decoded glyph (guest address), hdr = its header */
 void h2_btn_glyph(uint32_t buf, uint32_t hdr)

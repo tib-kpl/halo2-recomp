@@ -304,6 +304,11 @@ int xbox_VehMmioFault(void *exception_pointers);
 int xbox_PosixMmioFault(void *ucv, uintptr_t fault);
 #endif
 
+/* A device register by a call instead of a fault: 1 when done, 0 when the
+ * address is no trapped device's and the caller makes the access itself. */
+int xbox_MmioRead(uint32_t va, int size, uint32_t *value);
+int xbox_MmioWrite(uint32_t va, uint32_t value, int size);
+
 /* Dump the guest call stack and abort if the title has not exited within
  * RECOMP_WATCHDOG_SECS seconds. Call from the thread that runs guest code;
  * does nothing unless that variable is set. */
@@ -475,7 +480,9 @@ extern uint32_t g_xbox_stack_size;
  * thread gets its own from xbox_AllocThreadTib() and points g_fs_base at
  * it. */
 #define XBOX_TIB_MAIN       0x00004000
+#ifndef RECOMP_REGS_STRUCT
 extern RECOMP_TLS uint32_t g_fs_base;
+#endif
 #define XBOX_FS_BASE        g_fs_base
 
 #define XBOX_STACK_BASE     g_xbox_stack_base

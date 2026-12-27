@@ -38,6 +38,9 @@ __attribute__((weak)) void xbox_render_idle_tick(void) {}
 #endif
 #if !defined(_WIN32)
 #include <unistd.h>   /* _exit */
+#if defined(__linux__)
+#include <sys/syscall.h>   /* memfd_create */
+#endif
 #endif
 
 extern int nv2a_pb_staged_walk(void);
@@ -90,7 +93,12 @@ static uint64_t next_memory_identity(void)
 
 uint64_t xbox_MemoryLayoutGeneration(void)
 {
+    /* several times a draw: a plain load where one is whole and ordered, not a compare and exchange */
+#if defined(__GNUC__) || defined(__clang__)
+    return (uint64_t)__atomic_load_n(&g_layout_generation, __ATOMIC_SEQ_CST);
+#else
     return (uint64_t)InterlockedCompareExchange64(&g_layout_generation, 0, 0);
+#endif
 }
 
 static void advance_layout_generation(void)
@@ -694,6 +702,12 @@ static void *g_ac97_page = NULL;      /* host address of the trapped page */
 static void *g_ac97_veh  = NULL;
 static RECOMP_TLS int s_ac97_stepping = 0;
 
+/* POSIX: the same page mapped a second time, writable, so that a serviced
+ * write does not have to open the guest's view and close it again: two
+ * mprotect calls, 2,000 times a second in play, each holding up every thread
+ * of the process. NULL when the host would not give one. */
+static void *g_ac97_alias = NULL;
+
 static void ac97_clear_reset_bits(void)
 {
     /* Every bus-master channel, not the three a PC AC'97 has.
@@ -708,7 +722,7 @@ static void ac97_clear_reset_bits(void)
     uint32_t off;
 
     for (off = 0x10B; off < 0x180; off += 0x10) {
-        volatile uint8_t *r = (volatile uint8_t *)((char *)g_ac97_page + off);
+        volatile uint8_t *r = (volatile uint8_t *)((char *)(g_ac97_alias ? g_ac97_alias : g_ac97_page) + off);
         if (*r & AC97_RR)
             *r = (uint8_t)(*r & ~AC97_RR);
     }
@@ -790,6 +804,44 @@ static void ac97_posix_wr(void *dev, uint32_t off, uint64_t v, int size)
  * was serviced. */
 static volatile int g_ac97_posix_lock;
 
+/* A write by a plain call (xbox_MmioWrite): the store, then the controller's
+ * reaction, on the writable view. 0 without one: the caller's own store then
+ * faults and is serviced below. */
+static int ac97_write_direct(uint32_t off, uint32_t v, int size)
+{
+    if (!g_ac97_alias || (size_t)off + (size_t)size > g_ac97_hsize)
+        return 0;
+    while (__atomic_exchange_n(&g_ac97_posix_lock, 1, __ATOMIC_ACQUIRE))
+        ;
+    ac97_posix_wr(g_ac97_alias, off, v, size);
+    ac97_clear_reset_bits();
+    __atomic_store_n(&g_ac97_posix_lock, 0, __ATOMIC_RELEASE);
+    return 1;
+}
+
+/* The second view: the page's bytes move to a shared memory file, mapped over
+ * the guest's page read-only and once more, writable, wherever it fits. */
+static void ac97_map_alias(void)
+{
+#if defined(__linux__) && defined(SYS_memfd_create)
+    int fd = (int)syscall(SYS_memfd_create, "ac97", 0u);
+    void *a;
+
+    if (fd < 0)
+        return;
+    a = ftruncate(fd, (off_t)g_ac97_hsize) == 0
+        ? mmap(NULL, g_ac97_hsize, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+    if (a != MAP_FAILED) {
+        memcpy(a, g_ac97_page, g_ac97_hsize);
+        if (mmap(g_ac97_page, g_ac97_hsize, PROT_READ, MAP_SHARED | MAP_FIXED, fd, 0) == g_ac97_page)
+            g_ac97_alias = a;
+        else
+            munmap(a, g_ac97_hsize);
+    }
+    close(fd);
+#endif
+}
+
 int xbox_Ac97PosixFault(void *ucv, uintptr_t fault)
 {
     int ok;
@@ -810,22 +862,23 @@ int xbox_Ac97PosixFault(void *ucv, uintptr_t fault)
         ;
     /* Not opened: the emulated store would fault again on this thread,
      * which holds the lock it would then spin on. Let it be reported. */
-    if (mprotect(g_ac97_page, g_ac97_hsize, PROT_READ | PROT_WRITE) != 0) {
+    if (!g_ac97_alias && mprotect(g_ac97_page, g_ac97_hsize, PROT_READ | PROT_WRITE) != 0) {
         __atomic_store_n(&g_ac97_posix_lock, 0, __ATOMIC_RELEASE);
         return 0;
     }
 #if defined(__aarch64__)
     ok = mmio_emulate_a64((ucontext_t *)ucv,
                           (uint32_t)(fault - (uintptr_t)g_ac97_page),
-                          g_ac97_page, ac97_posix_rd, ac97_posix_wr);
+                          g_ac97_alias ? g_ac97_alias : g_ac97_page, ac97_posix_rd, ac97_posix_wr);
 #else
     ok = mmio_emulate_x86_64((ucontext_t *)ucv,
                              (uint32_t)(fault - (uintptr_t)g_ac97_page),
-                             g_ac97_page, ac97_posix_rd, ac97_posix_wr);
+                             g_ac97_alias ? g_ac97_alias : g_ac97_page, ac97_posix_rd, ac97_posix_wr);
 #endif
     if (ok)
         ac97_clear_reset_bits();
-    mprotect(g_ac97_page, g_ac97_hsize, PROT_READ);
+    if (!g_ac97_alias)
+        mprotect(g_ac97_page, g_ac97_hsize, PROT_READ);
     __atomic_store_n(&g_ac97_posix_lock, 0, __ATOMIC_RELEASE);
     return ok;
 }
@@ -866,9 +919,10 @@ static void ac97_arm_write_trap(void)
                         " a channel reset will spin\n");
         return;
     }
+    ac97_map_alias();
     fprintf(stderr, "  AC97: bus-master writes trapped at 0x%08X"
-                    " (POSIX; channel reset completes on write)\n",
-            XBOX_MCPX_BASE + AC97_NABM_OFFSET);
+                    " (POSIX; channel reset completes on write%s)\n",
+            XBOX_MCPX_BASE + AC97_NABM_OFFSET, g_ac97_alias ? "; two views" : "");
     return;
 #endif
     /* First, so it runs before the game target's own crash reporter, which
@@ -924,6 +978,37 @@ static int mmio_fault_va(uintptr_t fault, uint32_t *va)
         return 0;
     *va = (uint32_t)rel;
     return 1;
+}
+
+/* The same models without the fault, for lifted code that is known to touch
+ * device registers (halo2-native-tu15/analysis/apply-gen-patches.py, patch
+ * 62): 1 when the address is a device's and the access is done, 0 when the
+ * caller is to make it itself, on memory or into the trap as before. */
+int xbox_MmioRead(uint32_t va, int size, uint32_t *value)
+{
+    if (va >= MMIO_APU_BASE && va < MMIO_APU_END) {
+        if (!g_apu_state)
+            return 0;
+        *value = (uint32_t)mcpx_apu_mmio_read(g_apu_state, va - MMIO_APU_BASE, (unsigned)size);
+        return 1;
+    }
+    return xbox_OhciRead(va, size, value);      /* (the codec's page reads as memory) */
+}
+
+int xbox_MmioWrite(uint32_t va, uint32_t value, int size)
+{
+    if (va >= MMIO_APU_BASE && va < MMIO_APU_END) {
+        if (!g_apu_state)
+            return 0;
+        mcpx_apu_mmio_write(g_apu_state, va - MMIO_APU_BASE, value, (unsigned)size);
+        return 1;
+    }
+#if !defined(_WIN32) && (defined(__aarch64__) \
+        || (defined(__x86_64__) && defined(__linux__)))
+    if (va >= XBOX_MCPX_BASE + AC97_NABM_OFFSET && va < XBOX_MCPX_BASE + AC97_NABM_OFFSET + AC97_TRAP_BYTES)
+        return g_ac97_page ? ac97_write_direct(va - (XBOX_MCPX_BASE + AC97_NABM_OFFSET), value, size) : 0;
+#endif
+    return xbox_OhciWrite(va, value, size);
 }
 
 #if defined(_WIN32)
@@ -1575,6 +1660,28 @@ void xbox_Nv2aAckBusyBits(void)
                        nv2a_segments_pfb_blocked(xbox_Nv2aGraphTrapPending()));
 }
 
+/* The flush the title waits on is the write-back of a small cache: hardware ends it in about a microsecond, however
+ * much of the pushbuffer is still to be walked. Here the walker answers it between two commands, and the title's
+ * thread slept until then: about 20 waits a frame, 12-23% of its time (Unisoc T7280, 2026-12-25). So the title's
+ * thread ends it itself, but while a flip is held for its vblank: that wait is the frame pacing.
+ * Android only: +16% fps there, but a Windows laptop with a slow GPU lost 6% in its busiest scenes (1-2% faster in the
+ * others). RECOMP_PFB_FAST=1 or 0 turns it on or off anywhere. */
+#ifdef __ANDROID__
+#define PFB_FAST_DEFAULT 1
+#else
+#define PFB_FAST_DEFAULT 0
+#endif
+static int pfb_flush_fast(void)
+{
+    extern int nv2a_pb_exec_flip_held(void);
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("RECOMP_PFB_FAST");
+        on = (e && *e ? e[0] != '0' : PFB_FAST_DEFAULT) && !nv2a_segments_enabled();
+    }
+    return on && !nv2a_pb_exec_flip_held();
+}
+
 int xbox_Nv2aPfbFlushWait(void)
 {
     volatile uint32_t *reg;
@@ -1586,8 +1693,20 @@ int xbox_Nv2aPfbFlushWait(void)
         fprintf(stderr, "[PFB-WAIT] NV2A aperture is not mapped\n");
         abort();
     }
+    if (pfb_flush_fast()) {
+        InterlockedAnd((volatile LONG *)reg, (LONG)~NV2A_PFB_FLUSH_BUSY_MASK);
+        xbox_IrqSafePoint();                    /* the wait's own duty: interrupts are taken here */
+        return 1;
+    }
     nv2a_pfb_flush_wait(reg, xbox_IrqSafePoint);
     return 1;
+}
+
+/* D3D's wait for the fence word at word_va (apply-gen-patches.py, patch 63). */
+void xbox_Nv2aFenceWait(uint32_t word_va, uint32_t newest, uint32_t behind)
+{
+    if (word_va && nv2a_pfb_flush_wait_enabled())
+        nv2a_fence_wait((volatile uint32_t *)((uint8_t *)xbox_GetMemoryOffset() + word_va), newest, behind);
 }
 
 int xbox_Nv2aPfbFlushWaitEnabled(void)
@@ -1961,7 +2080,15 @@ uint32_t g_xbox_code_hi = 0;
 /* Global registers for recompiled code (via recomp_types.h) */
 /* Each guest thread's TIB. The first thread uses the one the loader built;
  * a spawned thread gets its own from xbox_AllocThreadTib(). */
+#ifndef RECOMP_REGS_STRUCT
 RECOMP_TLS uint32_t g_fs_base = XBOX_TIB_MAIN;
+#else
+/* every guest register of a thread in one structure (recomp_regs.h) */
+__thread RecompRegs g_regs = {
+    .r_fs_base = XBOX_TIB_MAIN, .r_eflags = 0x00000202u, .r_mxcsr = 0x1F80u,
+    .r_fp_control_word = 0x037Fu, .r_fp_cc = 0x4000
+};
+#endif
 
 /* The shape of the TLS block the loader built, so a new thread can be
  * given one just like it: where the initialised image data starts, how
@@ -1969,8 +2096,10 @@ RECOMP_TLS uint32_t g_fs_base = XBOX_TIB_MAIN;
  * at is. Zero total means the image had no TLS directory. */
 static uint32_t g_tls_template_va, g_tls_total, g_tls_thread_size = 64;
 
+#ifndef RECOMP_REGS_STRUCT
 RECOMP_TLS uint32_t g_eax = 0, g_ecx = 0, g_edx = 0, g_esp = 0;
 RECOMP_TLS uint32_t g_ebx = 0, g_esi = 0, g_edi = 0;
+#endif
 
 #ifdef RECOMP_ABI_CHECK
 /* Report a lifted function that returned without restoring ebx/esi/edi.
@@ -2032,9 +2161,11 @@ void recomp_abi_violation_log(uint32_t va, uint32_t ebx0, uint32_t esi0,
 #endif
 
 /* SEH frame pointer bridge (see recomp_types.h for explanation) */
+#ifndef RECOMP_REGS_STRUCT
 RECOMP_TLS uint32_t g_seh_ebp = 0;
 RECOMP_TLS double g_fp_stack[8];
 RECOMP_TLS int g_fp_top = 0;
+#endif
 
 /* Set once at startup. The generated code reads it at the ret of every
  * --force-return function, so it has to be cheap and it has to default to
@@ -2043,14 +2174,18 @@ RECOMP_TLS int g_fp_top = 0;
 int g_force_return = 0;
 /* x87 control and status. The reset default masks every exception and
  * rounds to nearest, which is what the CRT expects before _control87. */
+#ifndef RECOMP_REGS_STRUCT
 RECOMP_TLS uint16_t g_fp_control_word = 0x037Fu;
 RECOMP_TLS uint32_t g_mxcsr = 0x1F80u;
 RECOMP_TLS int g_fp_cmp = 0;
 RECOMP_TLS uint16_t g_fp_cc = 0x4000;
+#endif
 
 /* Defined below, with the other guest registers. */
+#ifndef RECOMP_REGS_STRUCT
 extern RECOMP_TLS uint32_t g_ebp;
 extern RECOMP_TLS uint32_t g_eax, g_ecx, g_edx, g_ebx, g_esi, g_edi;
+#endif
 
 /* ---- non-local jumps ---------------------------------------------------
  *
@@ -2812,13 +2947,17 @@ void xbox_WatchdogStart(void)
 }
 
 /* SSE. 128 bits of architectural state, per-thread like the rest. */
+#ifndef RECOMP_REGS_STRUCT
 RECOMP_TLS RecompMmx g_mm0, g_mm1, g_mm2, g_mm3;
 RECOMP_TLS RecompMmx g_mm4, g_mm5, g_mm6, g_mm7;
 RECOMP_TLS RecompXmm g_xmm0, g_xmm1, g_xmm2, g_xmm3;
 RECOMP_TLS RecompXmm g_xmm4, g_xmm5, g_xmm6, g_xmm7;
+#endif
 /* Last frame established by `mov ebp, esp`. Read by frameless functions
  * that address their caller's frame through ebp. */
+#ifndef RECOMP_REGS_STRUCT
 RECOMP_TLS uint32_t g_ebp = 0;
+#endif
 
 /* EFLAGS.DF. Zero means the string instructions walk forwards, which is the
  * ABI's resting state and what almost every one of them does -- so this is
@@ -2827,10 +2966,14 @@ RECOMP_TLS uint32_t g_ebp = 0;
  * `std; repne scasb`, and memmove goes backwards when its regions overlap the
  * wrong way. Thread-local, because `std` and the `cld` that undoes it can land
  * in different lifted bodies of the same guest routine. */
+#ifndef RECOMP_REGS_STRUCT
 RECOMP_TLS int g_df = 0;
+#endif
 /* EFLAGS: the image pushfd and popfd use (see recomp_types.h). Bit 1 is
  * always set and IF is on, as in any guest thread the kernel schedules. */
+#ifndef RECOMP_REGS_STRUCT
 RECOMP_TLS uint32_t g_eflags = 0x00000202u;
+#endif
 
 /* ICALL trace ring buffer */
 volatile uint32_t g_icall_trace[16] = {0};
@@ -4773,6 +4916,15 @@ int xbox_ContiguousGpuBytesEqual(uint32_t physical, const void *snapshot, size_t
     return equal;
 }
 
+/* 32 bytes, without 17 library calls for each texture looked at */
+static inline int same32(const uint8_t *a, const uint8_t *b)
+{
+    uint64_t x[4], y[4];
+    memcpy(x, a, 32);
+    memcpy(y, b, 32);
+    return !((x[0] ^ y[0]) | (x[1] ^ y[1]) | (x[2] ^ y[2]) | (x[3] ^ y[3]));
+}
+
 /* Like xbox_ContiguousGpuBytesEqual, but compares only 16 spread 32-byte pieces and the last
  * 32 bytes: a cheap per-frame check for a texture that has stayed unchanged (2026-11-26). */
 int xbox_ContiguousGpuBytesSampleEqual(uint32_t physical, const void *snapshot, size_t bytes)
@@ -4790,9 +4942,9 @@ int xbox_ContiguousGpuBytesSampleEqual(uint32_t physical, const void *snapshot, 
     else {
         size_t step = (bytes - 32) / 16;
         for (i = 0; i < 16 && equal; i++)
-            equal = memcmp(g_contig_gpu_view + physical + i * step, s + i * step, 32) == 0;
+            equal = same32(g_contig_gpu_view + physical + i * step, s + i * step);
         if (equal)
-            equal = memcmp(g_contig_gpu_view + physical + bytes - 32, s + bytes - 32, 32) == 0;
+            equal = same32(g_contig_gpu_view + physical + bytes - 32, s + bytes - 32);
     }
     ReleaseSRWLockShared(&g_contig_gpu_view_lock);
     return equal;

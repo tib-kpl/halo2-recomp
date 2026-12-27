@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/system_properties.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <SDL.h>
@@ -67,9 +68,19 @@ extern int g_app_cutscene_fill;      /* app_menu.c: the menu's "Full-screen cuts
  * Set from SDL2's controller type on each button press here. A handheld's built-in pad (Retroid, Odin) reports
  * as an Xbox-style pad, so its prompts are Xbox unless the setting names a style. */
 volatile int32_t g_h2_input_kind = -1;
+/* Retroid handhelds (USB id 2022): their Controller Style setting, Retro or Xbox, chooses which button sends A. It is
+ * the system property persist.sys.gamepad.type (0 Retro, 1 Xbox), read at each press: a style changed from the quick
+ * settings during play shows with the next button. */
+static int32_t retroid_kind(void)
+{
+    char v[PROP_VALUE_MAX] = "";
+    return __system_property_get("persist.sys.gamepad.type", v) > 0 && v[0] == '0' ? 6 : 0;
+}
 static int32_t pad_kind_of(SDL_JoystickID id)
 {
     SDL_GameController *gc = SDL_GameControllerFromInstanceID(id);
+    if (gc && SDL_GameControllerGetVendor(gc) == 0x2022)
+        return retroid_kind();
     switch (gc ? SDL_GameControllerGetType(gc) : SDL_CONTROLLER_TYPE_UNKNOWN) {
     case SDL_CONTROLLER_TYPE_PS3:
     case SDL_CONTROLLER_TYPE_PS4: return 1;
@@ -155,6 +166,36 @@ static void *game_thread(void *arg)
     fprintf(stderr, "[APP] the game ended (%d)\n", rc);
     exit(rc);
     return NULL;
+}
+
+/* a file of the APK's assets copied to ext/<to> when missing or changed */
+static void asset_out(const char *from, const char *ext, const char *to)
+{
+    char path[1024];
+    SDL_RWops *in = SDL_RWFromFile(from, "rb");
+    Sint64 n;
+    struct stat sb;
+    if (!in) return;
+    snprintf(path, sizeof path, "%s/%s", ext, to);
+    n = SDL_RWsize(in);
+    if (n > 0 && n < (256 << 20) && !(stat(path, &sb) == 0 && sb.st_size == n)) {
+        char *buf = (char *)malloc((size_t)n);
+        if (buf && SDL_RWread(in, buf, 1, (size_t)n) == (size_t)n) {
+            char tmpp[1100];
+            FILE *f;
+            snprintf(tmpp, sizeof tmpp, "%s.tmp", path);
+            if ((f = fopen(tmpp, "wb")) != NULL) {
+                int ok = fwrite(buf, 1, (size_t)n, f) == (size_t)n;
+                ok = !fclose(f) && ok;
+                if (ok && !rename(tmpp, path))
+                    fprintf(stderr, "[APP] %s: %lld bytes from the APK\n", to, (long long)n);
+                else
+                    remove(tmpp);
+            }
+        }
+        free(buf);
+    }
+    SDL_RWclose(in);
 }
 
 int SDL_main(int argc, char **argv)
@@ -255,34 +296,28 @@ int SDL_main(int argc, char **argv)
      * (rc_prebuild_start), copied when missing or changed. The APK names differ ("apk_" first): SDL_RWFromFile
      * opens a file of that name in the app's own folder before the APK's asset, so with one name the first copy
      * would be found again and a newer list in the APK never copied. */
-    for (int asset = 0; asset < 3; asset++) {
+    {
         static const char *const names[3] = { "shader_keys.bin", "shader_vs_pack.bin", "vk_pipes_pack.bin" };
-        char path[1024], from[64];
-        SDL_RWops *in;
-        snprintf(from, sizeof from, "apk_%s", names[asset]);
-        in = SDL_RWFromFile(from, "rb");
-        snprintf(path, sizeof path, "%s/%s", ext, names[asset]);
+        for (int asset = 0; asset < 3; asset++) {
+            char from[64];
+            snprintf(from, sizeof from, "apk_%s", names[asset]);
+            asset_out(from, ext, names[asset]);
+        }
+    }
+    {   /* the bots' starter memory (h2_bot.c starter_file), one file per map */
+        char list[4096], dir[1024], from[128], to[128], *n, *save = NULL;
+        SDL_RWops *in = SDL_RWFromFile("apk_bot_starter/list.txt", "rb");
         if (in) {
-            Sint64 n = SDL_RWsize(in);
-            struct stat sb;
-            if (n > 0 && n < (256 << 20) && !(stat(path, &sb) == 0 && sb.st_size == n)) {
-                char *buf = (char *)malloc((size_t)n);
-                if (buf && SDL_RWread(in, buf, 1, (size_t)n) == (size_t)n) {
-                    char tmpp[1100];
-                    FILE *f;
-                    snprintf(tmpp, sizeof tmpp, "%s.tmp", path);
-                    if ((f = fopen(tmpp, "wb")) != NULL) {
-                        int ok = fwrite(buf, 1, (size_t)n, f) == (size_t)n;
-                        ok = !fclose(f) && ok;
-                        if (ok && !rename(tmpp, path))
-                            fprintf(stderr, "[APP] %s: %lld bytes from the APK\n", names[asset], (long long)n);
-                        else
-                            remove(tmpp);
-                    }
-                }
-                free(buf);
-            }
+            size_t got = SDL_RWread(in, list, 1, sizeof list - 1);
             SDL_RWclose(in);
+            list[got] = 0;
+            snprintf(dir, sizeof dir, "%s/bot_starter", ext);
+            mkdir(dir, 0777);
+            for (n = strtok_r(list, "\r\n", &save); n; n = strtok_r(NULL, "\r\n", &save)) {
+                snprintf(from, sizeof from, "apk_bot_starter/%s", n);
+                snprintf(to, sizeof to, "bot_starter/%s", n);
+                asset_out(from, ext, to);
+            }
         }
     }
 
@@ -332,7 +367,9 @@ int SDL_main(int argc, char **argv)
         return 1;
     }
     for (;;) {
-        if (!SDL_WaitEvent(&e)) continue;
+        /* SDL_WaitEvent looks every millisecond under Android, a thousand wake-ups a second that kept a processor core
+         * from resting (2026-12-26). A controller's buttons and sticks do not come through here. */
+        if (!SDL_PollEvent(&e)) { SDL_Delay(5); continue; }
         switch (e.type) {
         case SDL_QUIT:
             /* _exit, not exit: exit()'s teardown (library destructors, atexit) ran while the game, renderer
@@ -372,6 +409,13 @@ int SDL_main(int argc, char **argv)
             }
             if (e.type == SDL_KEYUP && e.key.keysym.scancode == SDL_SCANCODE_AC_BACK)
                 break;
+            if (e.type == SDL_CONTROLLERDEVICEADDED && g_h2_input_kind < 0) {   /* a handheld's own buttons: before a press */
+                SDL_GameController *gc = SDL_GameControllerOpen(e.cdevice.which);
+                if (gc) {
+                    if (SDL_GameControllerGetVendor(gc) == 0x2022) g_h2_input_kind = retroid_kind();
+                    SDL_GameControllerClose(gc);
+                }
+            }
             if (e.type == SDL_CONTROLLERBUTTONDOWN)
                 g_h2_input_kind = pad_kind_of(e.cbutton.which);     /* button prompts: Match device */
             if (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_START) {

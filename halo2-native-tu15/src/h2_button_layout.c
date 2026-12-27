@@ -36,7 +36,7 @@
 void xbox_InputKeyboardBindings(struct InputBindings *b);
 int h2_btn_key_label(int control, char *out, size_t n);       /* h2_buttons.c */
 
-enum { ST_XBOX, ST_PS, ST_NIN, ST_KEY, ST_PS5, ST_JOY, ST_COUNT };
+enum { ST_XBOX, ST_PS, ST_NIN, ST_KEY, ST_PS5, ST_JOY, ST_RETRO, ST_COUNT };
 enum { B_LT, B_RT, B_L3, B_R3, B_BACK, B_START, B_A, B_B, B_X, B_Y, B_BLACK, B_WHITE, B_COUNT };
 
 /* ---- where the labels go ----------------------------------------------------------------------------------- */
@@ -78,6 +78,23 @@ static const callout s_nin[B_COUNT] = {
     [B_B]     = {  1,  62, 246, 3, {{191, 60}, {198, 62}, {246, 62}} },
     [B_A]     = {  1,  77, 246, 3, {{178, 73}, {188, 77}, {246, 77}} },
     [B_X]     = {  1,  94, 246, 4, {{165, 60}, {168, 66}, {168, 94}, {246, 94}} },
+    [B_R3]    = {  1, 110, 246, 3, {{150, 96}, {164, 110}, {246, 110}} },
+};
+
+/* a Retroid handheld in its Retro style: the Pro Controller's places, but the button on the right (printed A) sends A,
+ * the lower one B, the upper one X, the left one Y */
+static const callout s_retro[B_COUNT] = {
+    [B_LT]    = { -1,   0,  40, 3, {{ 51, 12}, { 51,  1}, { 40,  1}} },
+    [B_RT]    = {  1,   0, 216, 3, {{205, 12}, {205,  1}, {216,  1}} },
+    [B_BLACK] = { -1,  16,  10, 3, {{ 46, 21}, { 40, 16}, { 10, 16}} },
+    [B_WHITE] = {  1,  16, 246, 3, {{210, 21}, {216, 16}, {246, 16}} },
+    [B_BACK]  = { -1,  34,  10, 3, {{102, 42}, { 96, 34}, { 10, 34}} },
+    [B_L3]    = { -1,  58,  10, 2, {{ 73, 58}, { 10, 58}} },
+    [B_START] = {  1,  32, 246, 3, {{154, 42}, {162, 32}, {246, 32}} },
+    [B_X]     = {  1,  47, 246, 2, {{178, 47}, {246, 47}} },
+    [B_A]     = {  1,  62, 246, 3, {{191, 60}, {198, 62}, {246, 62}} },
+    [B_B]     = {  1,  77, 246, 3, {{178, 73}, {188, 77}, {246, 77}} },
+    [B_Y]     = {  1,  94, 246, 4, {{165, 60}, {168, 66}, {168, 94}, {246, 94}} },
     [B_R3]    = {  1, 110, 246, 3, {{150, 96}, {164, 110}, {246, 110}} },
 };
 
@@ -132,6 +149,7 @@ static const callout s_key[B_COUNT] = {
 static const callout *callouts(int st)
 {
     return st == ST_PS ? s_ps : st == ST_PS5 ? s_ps5 : st == ST_NIN ? s_nin : st == ST_JOY ? s_joy :
+           st == ST_RETRO ? s_retro :
            st == ST_KEY ? s_key : NULL;
 }
 
@@ -791,7 +809,7 @@ static void draw_joy(void)
     lines(s_joy, s_joy_rad);
 }
 
-static void draw_nin(void)
+static void draw_nin(int retro)     /* 1: the Retro style's trigger names and lines */
 {
     /* ZL/ZR behind, L/R on the shoulders */
     rrect(62, 13, 15, 7, 6, C_PART_HI, 1); rrect_rim(62, 13, 15, 7, 6, C_RIM, 0.7f);
@@ -799,7 +817,7 @@ static void draw_nin(void)
     rrect(62, 23, 18, 4.5f, 4, C_PART_HI, 1); rrect_rim(62, 23, 18, 4.5f, 4, C_RIM, 0.7f);
     rrect(194, 23, 18, 4.5f, 4, C_PART_HI, 1); rrect_rim(194, 23, 18, 4.5f, 4, C_RIM, 0.7f);
     body(&s_nin_body);
-    text("ZL", 66, 12, 0.85f, C_WHITE); text("ZR", 190, 12, 0.85f, C_WHITE);
+    text(retro ? "L2" : "ZL", 66, 12, 0.85f, C_WHITE); text(retro ? "R2" : "ZR", 190, 12, 0.85f, C_WHITE);
     /* minus and plus near the top middle, capture and home below them */
     rrect(102, 42, 3.6f, 1.2f, 1.1f, C_WHITE, 0.9f);
     rrect(154, 42, 3.6f, 1.2f, 1.1f, C_WHITE, 0.9f); rrect(154, 42, 1.2f, 3.6f, 1.1f, C_WHITE, 0.9f);
@@ -814,7 +832,7 @@ static void draw_nin(void)
     text("X", 178, 47, 1.25f, C_WHITE); text("Y", 165, 60, 1.25f, C_WHITE);
     text("A", 191, 60, 1.25f, C_WHITE); text("B", 178, 73, 1.25f, C_WHITE);
     stick(150, 96, 15);
-    lines(s_nin, s_nin_rad);
+    lines(retro ? s_retro : s_nin, s_nin_rad);
 }
 
 static void draw_key(void)
@@ -892,7 +910,7 @@ const uint8_t *h2_btn_layout_image(int st, int *size)
         memset(s_cv, 0, (size_t)M * M * 4 * sizeof(float));
         if (st == ST_PS) draw_ps();
         else if (st == ST_PS5) draw_ps5();
-        else if (st == ST_NIN) draw_nin();
+        else if (st == ST_NIN || st == ST_RETRO) draw_nin(st == ST_RETRO);
         else if (st == ST_JOY) draw_joy();
         else draw_key();
         if ((img = (uint8_t *)malloc((size_t)M * M * 4)) != NULL) {
@@ -920,7 +938,7 @@ static int draw_bare(int st, int bb[4])
     s_bare = 1;
     if (st == ST_PS) draw_ps();
     else if (st == ST_PS5) draw_ps5();
-    else if (st == ST_NIN) draw_nin();
+    else if (st == ST_NIN || st == ST_RETRO) draw_nin(st == ST_RETRO);
     else if (st == ST_JOY) draw_joy();
     else draw_key();
     s_bare = 0;

@@ -47,8 +47,9 @@ final class SettingsMenu extends Dialog {
     /* each page's rows in order; a setting that is on none of them goes to Game */
     private static final String[][] ROWS = {
         { "resolution", "frame_rate", "show_fps", "hires_textures", "texture_pack", "vulkan_driver" },
-        { "fov", "center_crosshair", "motion_blur", "cutscene_fill", "language", "bot" },
-        { "button_prompts", "touch_controls", "touch_layout", "touch_opacity", "touch_size", "touch_look", "touch_double_tap" },
+        { "fov", "center_crosshair", "motion_blur", "cutscene_fill", "language", "voice_pack", "add_maps", "bot" },
+        { "button_prompts", "touch_controls", "touch_layout", "touch_opacity", "touch_size", "touch_look", "touch_double_tap",
+          "gyro_aim", "gyro_sens", "gyro_invert_x", "gyro_invert_y" },
         { "public_server", "server_address" },
     };
     private static int sPage;                   /* the page last open, while the game runs */
@@ -115,6 +116,10 @@ final class SettingsMenu extends Dialog {
         case "touch_size": return "Touch size";
         case "touch_look": return "Touch aim sensitivity";
         case "touch_double_tap": return "Double tap to fire";
+        case "gyro_aim": return "Gyro aim";
+        case "gyro_sens": return "Gyro sensitivity";
+        case "gyro_invert_x": return "Invert gyro left and right";
+        case "gyro_invert_y": return "Invert gyro up and down";
         default: return key;
         }
     }
@@ -141,8 +146,12 @@ final class SettingsMenu extends Dialog {
         case "touch_look": return "How far the view turns as you drag on the right side of the screen.";
         case "touch_double_tap": return "On: a double tap on the right side of the screen fires too; hold the second "
                 + "tap to keep firing. Off: only the Fire button fires.";
+        case "gyro_aim": return "Tilt the controller or the handheld to aim. It needs a gyro: PlayStation 4 and 5 controllers, Switch controllers and many handhelds have one, Xbox controllers do not. Off in Xbox Live and XLink Kai games.";
+        case "gyro_sens": return "How far the view turns for each movement of the controller or handheld.";
+        case "gyro_invert_x": return "Turning the controller or handheld to the left looks right.";
+        case "gyro_invert_y": return "Tilting the controller or handheld up looks down.";
         case "language": return "The game's text and this menu. The menu changes at once, the game's text the next "
-                + "time the game starts. The voices are your disc's own.";
+                + "time the game starts.";
         case "button_prompts": return "The buttons shown in the game's text. Match device follows the controller "
                 + "you used last; Switch Pro and Joy-Con show Nintendo's letters by position (B bottom, A right).";
         case "public_server": return "Lists USA West Slayer, the public online server, in System Link's Available Games.";
@@ -164,10 +173,11 @@ final class SettingsMenu extends Dialog {
         case "fov": return r.value + "°" + (r.value == 70 ? tr(" (game's own)") : "");
         case "button_prompts": {    /* h2_buttons.c's numbers; linux_menu.c's names */
             final String[] names = { "Match device", "Xbox", "PlayStation 4", "Switch Pro", "Keyboard",
-                                     "PlayStation 5", "Joy-Con" };
+                                     "PlayStation 5", "Joy-Con", "Retro" };
             return r.value >= 0 && r.value < names.length ? tr(names[r.value]) : "?";
         }
-        case "touch_opacity": case "touch_size": case "touch_look": return r.value + "%";
+        case "touch_opacity": case "touch_size": case "touch_look": case "gyro_sens": return r.value + "%";
+        case "gyro_aim": return tr(r.value == 2 ? "While zoomed" : r.value == 1 ? "Always" : "Off");
         default: return r.value != 0 ? tr("On") : tr("Off");
         }
     }
@@ -217,6 +227,7 @@ final class SettingsMenu extends Dialog {
             /* the desktop's shader sharing (linux-game/shader_share.c): Android ships the converted desktop list
              * (android/shader_keys_android.bin) and sends nothing */
             if (part.startsWith("share_shaders=")) continue;
+            if (part.startsWith("gyro_") && !mAct.hasGyro()) continue;
             String[] v = part.substring(eq + 1).split(",");
             if (v.length < 4) continue;
             Row r = new Row();
@@ -235,8 +246,17 @@ final class SettingsMenu extends Dialog {
         addAction("server_address", "Server address",
                 "Games on this Wi-Fi are found by themselves, and over Tailscale once a PC or server in your "
                 + "tailnet runs the game. To reach one directly, choose this and type its address (100.x.y.z) or name.");
+        addAction("voice_pack", "Voice packs",
+                "The campaign's voices in another language, from your own Halo 2 disc of that region (its .iso; about "
+                + "3.5 GB each). The Language setting then uses them.");
+        addAction("add_maps", "Add maps",
+                "More multiplayer maps from your own files: the Map Pack disc, the Halo 2 for Windows Vista disc (Uplift and "
+                + "District), a maps ZIP, or a folder of maps. Your saves and settings stay as they are.");
         addAction("texture_pack", "Hi-res texture pack",
-                "Downloads the hi-res texture pack from GitHub (the PC's pack, made smaller for this device as it "
+                TexturePackJob.scale() == 4
+                ? "Downloads the hi-res texture pack from GitHub: the PC's full 4x pack, which this device can show; about "
+                + "7.5 GB once installed. You can keep playing; it resumes if stopped."
+                : "Downloads the hi-res texture pack from GitHub (the PC's pack, made smaller for this device as it "
                 + "unpacks; about 1.7 GB once installed). You can keep playing; it resumes if stopped.");
         addAction("vulkan_driver", "Vulkan driver",
                 "Draw with a custom GPU driver (Turnip and the like: a .zip made for AdrenoTools, or a .so) instead of the "
@@ -464,6 +484,11 @@ final class SettingsMenu extends Dialog {
         String h = mSel < s.size() ? s.get(mSel).help : mSel == s.size() ? "" :
                 "Closes Halo 2. Campaign progress since the last checkpoint is lost.";
         if (!mShowSel) h = "";
+        if (!h.isEmpty() && mSel < s.size() && s.get(mSel).key.equals("language")
+                && (s.get(mSel).value > 0 || (voicePacks() & 1) == 0))
+            h = (voicePacks() >> s.get(mSel).value & 1) != 0
+                ? "Text and campaign voices: you have this language's voice pack. The game changes the next time it starts."
+                : "Text only. The campaign's voices in this language need a voice pack: add one with Voice packs below.";
         String keys = padConnected() ? tr("L1 / R1 page    A choose    B close") : "";
         mHelp.setText(h.isEmpty() ? keys : tr(h));
         if (mScrollTo && mSel < s.size()) {     /* keep the chosen row in view */
@@ -479,11 +504,28 @@ final class SettingsMenu extends Dialog {
 
     private static String shortText(Row r) { return r.key.equals("fov") ? r.value + "\u00B0" : valueText(r); }
 
+    static final String[] LANG_NAMES = { "English", "日本語", "Deutsch", "Français", "Español", "Italiano", "한국어", "繁體中文" };
+
+    private static int voicePacks() {
+        try { return MainActivity.nativeVoicePacks(); } catch (Throwable t) { return 0; }
+    }
+
     private String actionText(Row r) {
         if (r.key.equals("vulkan_driver")) {
             if (VulkanDriver.failed(getContext())) return tr("Failed to start: system driver");
             String n = VulkanDriver.active(getContext());
             return n.isEmpty() ? tr("System") : n;
+        }
+        if (r.key.equals("voice_pack")) {
+            StringBuilder b = new StringBuilder();
+            int have = voicePacks();
+            for (int i = have > 1 ? 0 : 8; i < 8; i++) if ((have >> i & 1) != 0) b.append(b.length() > 0 ? ", " : "").append(LANG_NAMES[i]);
+            return b.length() > 0 ? b.toString() : tr("Add from disc");
+        }
+        if (r.key.equals("add_maps")) {
+            int have = 0;
+            try { have = MapsActivity.installed(MainActivity.nativeInstallDir()).size(); } catch (Throwable t) { }
+            return have + " / " + MapsActivity.count();
         }
         if (r.key.equals("texture_pack"))
             return mPackAsk ? tr("Tap again to stop") : TexturePackJob.status();
@@ -508,7 +550,7 @@ final class SettingsMenu extends Dialog {
         if (v > r.hi) v = r.lo;                 /* wraps, so one button cycles a setting */
         if (v < r.lo) v = r.hi;
         if (r.key.equals("button_prompts")) {   /* the menu's order (linux_menu.c PROMPT_ORDER), not the numbers' */
-            final int[] order = { 0, 1, 2, 5, 3, 6, 4 };
+            final int[] order = { 0, 1, 7, 2, 5, 3, 6, 4 };
             int at = 0;
             for (int k = 0; k < order.length; k++) if (order[k] == r.value) at = k;
             v = order[(at + dir + order.length) % order.length];
@@ -538,12 +580,14 @@ final class SettingsMenu extends Dialog {
         if (r.key.equals("server_address")) askServerAddress();
         else if (r.key.equals("touch_layout")) { dismiss(); mAct.openEditor(); }
         else if (r.key.equals("vulkan_driver")) askVulkanDriver();
+        else if (r.key.equals("voice_pack")) { dismiss(); mAct.openVoices(); }
+        else if (r.key.equals("add_maps")) { dismiss(); mAct.openMaps(); }
         else if (r.key.equals("texture_pack")) {
             if (TexturePackJob.state == TexturePackJob.RUNNING) {
                 if (!mPackAsk) { mPackAsk = true; return; }
                 mPackAsk = false;
                 TexturePackJob.requestStop();
-            } else if (TexturePackJob.state != TexturePackJob.DONE && !TexturePackJob.installed())
+            } else if (!TexturePackJob.installed())
                 TexturePackJob.start();
         }
     }
@@ -616,7 +660,7 @@ final class SettingsMenu extends Dialog {
     /* The controller also goes on to SDL while the menu has the focus, so the game's controller state stays true:
      * the game reads a neutral pad until everything is let go (app_menu.c); a button let go here and never seen
      * by SDL would stay pressed for it. */
-    private static void toSdl(KeyEvent ev) {
+    static void toSdl(KeyEvent ev) {
         int dev = ev.getDeviceId();
         if (!fromPad(ev.getSource())) return;
         try {

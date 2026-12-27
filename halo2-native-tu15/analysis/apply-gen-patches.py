@@ -1283,3 +1283,155 @@ patch(p, "    if (_jt == 0x00080C7Au) goto loc_00080C7A;\n    g_seh_ebp = ebp; R
       "    g_seh_ebp = ebp; RECOMP_ITAIL(_jt); return; }\n\n"
       + _assault_word(0x80A08, 0x80A3B, 0x80A31, 0x80A46, 0x108, True) + _assault_word(0x80A46, 0x80A77, 0x80A6D, 0x80A82, 0x10A, False)
       + "    goto loc_00080A86; /* jmp 0x00080A86 */\n\nloc_00080A84: ;", "goto loc_00080A08;")
+
+# 59. Slow particle effects at 60 fps (issue #57: Delta Halo's cliff streams). An effect feeds its particle systems on
+#     each game step, 30 a second, and marks them fed (word +0xC, bit 8). sub_001778D0 turns that mark into "fed last
+#     time" (bit 9), and its caller sub_00177830 deletes a system with no particles and neither mark. The console draws
+#     one frame a step; at 60 fps the frame in between found no mark and deleted every system whose first particle was
+#     not out yet. The effect made it anew on the next step with its emission count at 0, so an emitter slower than one
+#     particle a step never let one go. The marks now age once a step (the tick counter 0x4F2C5C): on a frame without
+#     one, bit 9 stays and bit 8 is not used up. At 30 fps every frame has a step: as before.
+p = find("void sub_001778D0(void)\n{")
+patch(p, "#include <math.h>\n", "#include <math.h>\n\nstatic int s_h2_fx_step = 1;   /* a game step since the last particle pass (hand hook) */\n",
+      "static int s_h2_fx_step")
+patch(p, "loc_00177830: ;\n",
+      "loc_00177830: ;\n    { static uint32_t _tick; s_h2_fx_step = MEM32(0x4F2C5C) != _tick; _tick = MEM32(0x4F2C5C); }   /* hand hook */\n",
+      "s_h2_fx_step = MEM32(0x4F2C5C)")
+patch(p, "loc_001778E8: ;\n    eax = eax & 0xFDFF;\n",
+      "loc_001778E8: ;\n    if (s_h2_fx_step)   /* hand hook: the marks age once a game step */\n    eax = eax & 0xFDFF;\n",
+      "if (s_h2_fx_step)   /* hand hook: the marks")
+patch(p, "    MEM8(ebp + 0xD) = MEM8(ebp + 0xD) & ((0xFE) & 0xFFu);\n    _fa = (uint32_t)(MEM8(ebp + 0xD)) & 0xFFu; _fas = (int32_t)(int8_t)(_fa); /* and result */\n    SET_LO16(eax, MEM16(ebp + 0xC));\n",
+      "    if (s_h2_fx_step)   /* hand hook */\n    MEM8(ebp + 0xD) = MEM8(ebp + 0xD) & ((0xFE) & 0xFFu);\n    _fa = (uint32_t)(MEM8(ebp + 0xD)) & 0xFFu; _fas = (int32_t)(int8_t)(_fa); /* and result */\n    SET_LO16(eax, MEM16(ebp + 0xC));\n",
+      "    if (s_h2_fx_step)   /* hand hook */\n")
+
+# 62. Device registers without a fault. The sound driver and the USB driver write the sound chip's, the audio codec's
+#     and the USB controllers' registers directly; those pages are closed, and each access was caught as a memory
+#     fault, decoded and emulated: 10,000 a second in the menu and 20,000 in a fight (Fire HD 8, 2026-12-26), some of
+#     them with two changes of the page's protection. In the functions below an access asks the device's model by a
+#     plain call when its address is a device's (xbox_MmioRead / xbox_MmioWrite), else it is the access it was. An
+#     address no model answers goes to memory as before, and faults as before.
+_MMIO_FUNCS = {
+    "recomp_0109.c": "00388915 00388DAA 003891B3 003892D0",
+    "recomp_0110.c": "003896F8 0038985B 00389C1B 0038AFC1 0038B202 0038B3C0 0038B52F 0038B65E 0038B7F0 0038B93A 0038BB89 "
+                     "0038BD03 0038BDC4 0038BE5C 0038BFD8 0038C197 0038C2A4 0038C3E3 0038E2E0 0038E574 0038E5AB 0038E606",
+    "recomp_0111.c": "0038E75B 0038EDF4 0038EFEA 0038F0AA",
+    "recomp_0126.c": "0041915C 00419216 00419830 0041A06C",
+}
+_MMIO_HEAD = """#include <math.h>
+
+/* hand hook: patch 62, a device's registers by a call instead of a caught fault (xbox_memory_layout.c) */
+int xbox_MmioRead(uint32_t va, int size, uint32_t *value);
+int xbox_MmioWrite(uint32_t va, uint32_t value, int size);
+#define H2_DEV(va) ((uint32_t)(va) - 0xFE800000u < 0x00600000u)
+static inline uint32_t h2_io_r32(uint32_t va) { uint32_t v; return H2_DEV(va) && xbox_MmioRead(va, 4, &v) ? v : MEM32(va); }
+static inline uint16_t h2_io_r16(uint32_t va) { uint32_t v; return H2_DEV(va) && xbox_MmioRead(va, 2, &v) ? (uint16_t)v : MEM16(va); }
+static inline uint8_t h2_io_r8(uint32_t va) { uint32_t v; return H2_DEV(va) && xbox_MmioRead(va, 1, &v) ? (uint8_t)v : MEM8(va); }
+static inline void h2_io_w32(uint32_t va, uint32_t v) { if (!(H2_DEV(va) && xbox_MmioWrite(va, v, 4))) MEM32(va) = v; }
+static inline void h2_io_w16(uint32_t va, uint16_t v) { if (!(H2_DEV(va) && xbox_MmioWrite(va, v, 2))) MEM16(va) = v; }
+static inline void h2_io_w8(uint32_t va, uint8_t v) { if (!(H2_DEV(va) && xbox_MmioWrite(va, v, 1))) MEM8(va) = v; }
+"""
+
+def _mmio_close(s, i):
+    """the index after the bracket that closes the one at s[i]"""
+    d = 0
+    for j in range(i, len(s)):
+        d += (s[j] == "(") - (s[j] == ")")
+        if d == 0:
+            return j + 1
+    sys.exit("patch 62: unbalanced line: " + s)
+
+def _mmio_plain(a):
+    """an address that is no device's: the stack, or a constant in memory"""
+    a = a.strip()
+    if re.match(r"(ebp|esp)\b", a) and not re.search(r"\b(eax|ebx|ecx|edx|esi|edi)\b", a):
+        return True
+    m = re.fullmatch(r"(-?(?:0x[0-9A-Fa-f]+|\d+))u?", a)
+    return bool(m) and not 0xFE800000 <= int(m.group(1), 0) & 0xFFFFFFFF < 0xFEE00000
+
+def _mmio_reads(s):
+    out, i = "", 0
+    for m in re.finditer(r"(?<![A-Za-z0-9_])(S?)MEM(8|16|32)\(", s):
+        if m.start() < i:
+            continue
+        e = _mmio_close(s, m.end() - 1)
+        a = s[m.end():e - 1]
+        if re.match(r" [-+|&^]?= ?(?!=)", s[e:e + 4]) and not s[e:e + 3].startswith(" =="):
+            sys.exit("patch 62: a store inside an expression: " + s)
+        t = s[m.start():m.end()] + _mmio_reads(a) + ")" if _mmio_plain(a) else \
+            ("(int%s_t)" % m.group(2) if m.group(1) else "") + "h2_io_r%s(%s)" % (m.group(2), _mmio_reads(a))
+        out += s[i:m.start()] + t
+        i = e
+    return out + s[i:]
+
+def _mmio_line(line):
+    if "for (_i" in line:            # a block copy or fill: as it was
+        return line
+    code, cut = line, line.find("/*")
+    note = ""
+    if cut >= 0 and line.rstrip().endswith("*/"):
+        code, note = line[:cut], line[cut:]
+    m = re.match(r"(\s*)MEM(8|16|32)\(", code)
+    if m:
+        e = _mmio_close(code, m.end() - 1)
+        a, rest = code[m.end():e - 1], code[e:]
+        if rest.startswith(" = "):
+            v = rest[3:].rstrip()
+            if not v.endswith(";") or ";" in v[:-1]:
+                sys.exit("patch 62: not one store: " + line)
+            v = _mmio_reads(v[:-1])
+            if _mmio_plain(a):
+                return "%sMEM%s(%s) = %s;%s" % (m.group(1), m.group(2), _mmio_reads(a), v, rest[len(rest.rstrip()):]) + note
+            return "%sh2_io_w%s(%s, %s);%s" % (m.group(1), m.group(2), _mmio_reads(a), v, rest[len(rest.rstrip()):]) + note
+    return _mmio_reads(code) + note
+
+for _name, _funcs in _MMIO_FUNCS.items():
+    _p = gen / _name
+    _s = _p.read_text(encoding="utf-8")
+    if "hand hook: patch 62" in _s:
+        print(f"{_name}: already patched (patch 62)"); continue
+    if _s.count("#include <math.h>\n") != 1:
+        sys.exit(f"{_name}: patch 62: no place for the helpers")
+    _n = 0
+    for _f in _funcs.split():
+        _h = f"void sub_{_f}(void)\n{{\n"
+        if _s.count(_h) != 1:
+            sys.exit(f"{_name}: patch 62: sub_{_f} found {_s.count(_h)} times")
+        _a = _s.index(_h) + len(_h)
+        _b = _s.index("\n}\n", _a)
+        _old = _s[_a:_b].split("\n")
+        _new = [l if l.lstrip().startswith("#") or l.rstrip().endswith("\\") else _mmio_line(l) for l in _old]
+        _n += sum(x != y for x, y in zip(_old, _new))
+        _s = _s[:_a] + "\n".join(_new) + _s[_b:]
+    _s = _s.replace("#include <math.h>\n", _MMIO_HEAD, 1)
+    _p.write_text(_s, encoding="utf-8"); print(f"{_name}: patched (patch 62, {_n} lines)")
+
+# 63. D3D's wait for the GPU to come near (sub_00404A50, the XDK's BlockOnTime for a busy pushbuffer): it reads the
+#     fence word until few enough bytes are left. The drawing thread is that GPU, so the game's thread kept a core
+#     busy to wait for it: 19% of its time on a Fire HD 8 (2026-12-26). It now sleeps until the renderer publishes a
+#     fence (nv2a_pfb_flush.c nv2a_fence_wait); the loop then finds the value and leaves. RECOMP_PFB_FLUSH_WAIT=0
+#     keeps the spin.
+p63 = find("void sub_00404A50(void)\n")
+patch(p63, "loc_00404B80: ;\n    ecx = MEM32(edx);\n",
+      "    xbox_Nv2aFenceWait(edx, esi, eax);   /* event wait (hand hook) */\n\nloc_00404B80: ;\n    ecx = MEM32(edx);\n",
+      "xbox_Nv2aFenceWait(edx, esi, eax);")
+patch(p63, "#include <math.h>\n", "#include <math.h>\n\nvoid xbox_Nv2aFenceWait(uint32_t word_va, uint32_t newest, uint32_t behind);\n",
+      "void xbox_Nv2aFenceWait(")
+
+# 64. Letters written into the glyph cache are counted. sub_0001F470 draws one character and calls sub_0001F5A0 when it is
+#     not in the 256x256 glyph cache yet. The renderer compared that whole 128 KB texture for every letter drawn (13 MB of
+#     memory a frame for a line of text); now once a frame, and again after h2_glyph_written() (src/h2_buttons.c).
+p64 = find("void sub_0001F470(void)\n")
+patch(p64, "    PUSH32(esp, 0x0001F4C0u); RECOMP_ABI_CALL(0x0001F5A0u, sub_0001F5A0); /* call 0x0001F5A0 */\n",
+      "    h2_glyph_written();   /* before and after (hand hook: patch 64) */\n"
+      "    PUSH32(esp, 0x0001F4C0u); RECOMP_ABI_CALL(0x0001F5A0u, sub_0001F5A0); /* call 0x0001F5A0 */\n"
+      "    h2_glyph_written();\n", "hand hook: patch 64")
+patch(p64, "#include <math.h>\n", "#include <math.h>\n\nvoid h2_glyph_written(void);\n", "void h2_glyph_written(void);")
+
+# 65. D3D's vblank DPC (sub_00408E70) acknowledges the interrupt and spins until PMC_INTR_0 shows it down. A thread of its
+#     own took that down, woken for it: 3 ms of spinning in every vblank on a phone, a sixth of the game's processor time
+#     (Retroid Pocket 6, 2026-12-26). The DPC takes it down itself now (kernel_bridge.c xbox_VblankAckNow).
+p65 = find("void sub_00408E70(void)\n")
+patch(p65, "loc_00408F20: ;\n    MEM32(edi + 0x600100) = ecx;\n",
+      "loc_00408F20: ;\n    MEM32(edi + 0x600100) = ecx;\n    xbox_VblankAckNow();   /* hand hook: patch 65 */\n",
+      "hand hook: patch 65")
+patch(p65, "#include <math.h>\n", "#include <math.h>\n\nvoid xbox_VblankAckNow(void);\n", "void xbox_VblankAckNow(void);")

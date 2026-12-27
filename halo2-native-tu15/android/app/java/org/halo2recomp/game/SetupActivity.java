@@ -124,7 +124,7 @@ public class SetupActivity extends Activity {
         mMappackBtn = button("Choose the Map Pack disc image");
         mMappackBtn.setOnClickListener(v -> pick(PICK_MAPPACK));
         col.addView(mMappackBtn);
-        mMappackName = text("Skipped: the game runs without it", 14, 0xFFA0AAB4, false);
+        mMappackName = text("Skipped: it can be added later (settings menu, Game > Add maps)", 14, 0xFFA0AAB4, false);
         col.addView(mMappackName);
 
         addStorageChoice(col);
@@ -309,7 +309,7 @@ public class SetupActivity extends Activity {
             switch (code) {
                 case 2: reason = "The disc image could not be opened."; break;
                 case 3: reason = "That file is not an Xbox disc image. Pick your Halo 2 disc image (.iso or .xiso)."; break;
-                case 4: reason = "That is not the supported Halo 2 disc (USA, Europe)."; break;
+                case 4: reason = "That is not a supported Halo 2 disc (USA, Europe; Spain; Germany)."; break;
                 case 5: reason = "The disc image is damaged or incomplete. Make a new dump of your disc."; break;
                 case 6: reason = "The files could not be written. Check the free space."; break;
                 case 7: reason = "Title update 1.5 could not be made from this disc's files."; break;

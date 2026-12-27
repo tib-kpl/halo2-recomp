@@ -40,6 +40,15 @@ public class MainActivity extends SDLActivity {
     static native String nativeSettingsGet();
     static native void nativeSettingSet(String name, int value);
     static native int nativeSettingValue(String name);
+    static native int nativeVoicePacks();
+    static native void nativeGyro(int kind, float x, float y, float z, float dt);
+    /* h2_maps.c, a server's maps this game lacks: "kind\ntitle\nquestion" or null; the answer; a line to show or null */
+    static native String nativeMapsAsk();
+    static native void nativeMapsAnswer(int kind, boolean yes);
+    static native String nativeMapsNote();
+    static native String nativeVote();
+    static native void nativeVoteCast(int choice);
+    static native int[] nativeVoteCard(int choice);
     static native int nativeFrameCount();
     static native int nativeShaderBuild();
     static native void nativeShaderSkip();
@@ -53,6 +62,7 @@ public class MainActivity extends SDLActivity {
     }
     /* app_texpack.c: the hi-res texture pack installer (TexturePackJob) */
     static native String nativeTexPackParts();
+    static native int nativeTexScale();
     static native String nativeInstallDir();
     static native String nativeTexUnpack(String archive, String dest);
     static native long nativeTexUnpacked(boolean reset);
@@ -98,7 +108,14 @@ public class MainActivity extends SDLActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT));
         fpsStart();
         buildStart();
+        mGyro = new GyroSource(this);
     }
+
+    /* gyro aiming with the device's own sensor (GyroSource, issue #56) */
+    private GyroSource mGyro;
+    boolean hasGyro() { return mGyro != null && mGyro.present(); }
+    @Override protected void onResume() { super.onResume(); if (mGyro != null) mGyro.front(true); }
+    @Override protected void onPause() { if (mGyro != null) mGyro.front(false); super.onPause(); }
 
     /* PREPARING SHADERS (the PC's and Linux's first-start panel): while the starter list's shaders are built the
      * game waits behind this (app_menu.c nativeShaderBuild holds it); PLAY NOW, or B / Back / Start on a pad, lets
@@ -322,6 +339,8 @@ public class MainActivity extends SDLActivity {
         mFps.postDelayed(new Runnable() {
             @Override public void run() {
                 int on, frames;
+                mapsTick();
+                voteTick();
                 try { on = nativeSettingValue("show_fps"); frames = nativeFrameCount(); }
                 catch (Throwable t) { on = 0; frames = 0; }
                 if (frames > 60 && !sDriverOk) { sDriverOk = true; VulkanDriver.started(MainActivity.this); }
@@ -348,7 +367,7 @@ public class MainActivity extends SDLActivity {
      * let go, sound paused). The game keeps running under the menu instead (app_menu.c pauses a campaign itself). */
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
-        if (!hasFocus && ((mMenu != null && mMenu.isShowing()) || mEditor != null)) return;     /* or the editor's lists */
+        if (!hasFocus && ((mMenu != null && mMenu.isShowing()) || mEditor != null || mVote != null || mMapsAsking != null)) return;     /* or the editor's lists */
         super.onWindowFocusChanged(hasFocus);
     }
 
@@ -378,23 +397,73 @@ public class MainActivity extends SDLActivity {
         });
     }
 
+    /* Voice packs (SettingsMenu): the player's disc of another region, copied by VoicesActivity in a process of its own.
+     * It has no libmain, so its texts go along in the menu's language. */
+    private static final int REQ_VOICES = 71;
+    private static final String[] VOICE_TEXT = { "Voice packs",
+        "Pick the disc image (.iso or .xiso) of your own Halo 2 disc with the voices you want. The campaign's voices are "
+        + "copied from it and checked: about 3.5 GB, a few minutes.",
+        "Choose the disc image", "Cancel", "Copying the voices...",
+        "This disc is not known yet. Which language does it speak?",
+        "This is the English disc: its voices are already in the game.",
+        "This is not a Halo 2 disc, or the image is incomplete.",
+        "Not enough free space for the voices (about 3.5 GB).", "The disc could not be read.",
+        "This device has no file picker." };
+
+    /* Add maps (SettingsMenu): MapsActivity's texts, in its T_ order */
+    private static final int REQ_MAPS = 72;
+    private static final String[] MAPS_TEXT = { "Add maps",
+        "Pick the image (.iso or .xiso) of your own Halo 2 Multiplayer Map Pack disc or Halo 2 for Windows Vista disc, a maps "
+        + "ZIP, or a folder that holds the maps. The maps are checked before they are added.",
+        "Choose a disc image or ZIP", "Choose a folder", "Cancel", "Reading the files...", "Adding the maps...",
+        "Building Uplift and District from the Vista disc. This can take several minutes.",
+        "No maps were found there. It has to be the Map Pack disc, the Vista disc, a maps ZIP or a folder of maps.",
+        "Some map files are missing or damaged. Nothing was added.",
+        "Not enough free space for the maps.", "The files could not be read.",
+        "This device has no file picker.", "You already have these maps.", "Not added (damaged, or made by an older version):" };
+
+    void openMaps() {
+        android.content.Intent i = new android.content.Intent(this, MapsActivity.class);
+        String[] t = new String[MAPS_TEXT.length];
+        for (int k = 0; k < t.length; k++) t[k] = tr(MAPS_TEXT[k]);
+        i.putExtra("text", t);
+        i.putExtra("install", nativeInstallDir());
+        startActivityForResult(i, REQ_MAPS);
+    }
+
+    void openVoices() {
+        android.content.Intent i = new android.content.Intent(this, VoicesActivity.class);
+        String[] t = new String[VOICE_TEXT.length];
+        for (int k = 0; k < t.length; k++) t[k] = tr(VOICE_TEXT[k]);
+        i.putExtra("text", t);
+        i.putExtra("install", nativeInstallDir());
+        startActivityForResult(i, REQ_VOICES);
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, android.content.Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req == REQ_DRIVER) { driverPicked(res, data); return; }
+        if (req == REQ_MAPS && res == RESULT_OK && data != null)        /* the game lists its maps at the start */
+            restartDialog(tr("Maps added:") + " " + data.getStringExtra("maps") + "\n\n"
+                + (data.getStringExtra("left").isEmpty() ? "" : data.getStringExtra("left") + "\n\n") + tr("Restart Halo 2 now to play them?"));
+        if (req != REQ_VOICES || res != RESULT_OK || data == null) return;
+        int lang = data.getIntExtra("lang", -1);
+        if (lang < 0) return;
+        if (sLangStart < 0) sLangStart = nativeSettingValue("language");
+        nativeSettingSet("language", lang);
+        if (lang == sLangStart) sLangStart = 100;     /* the language it runs in: its new voices still need a restart */
+        sLangAsked = -1;
+        askRestart();
+    }
+
     /* The menu closed with a new language: "RESTART GAME" (the PC's F1 menu asks the same, overlay.c open_restart).
      * YES ends the game as Quit game does and RestartActivity (its own process) opens the app again. */
     static final int REQ_DRIVER = 0x7644;
 
     /* Settings > Vulkan driver > Import: the system file picker; the driver is copied in the background and takes
      * effect at the next start */
-    void pickVulkanDriver() {
-        android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
-        i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
-        i.setType("*/*");
-        try { startActivityForResult(i, REQ_DRIVER); }
-        catch (Exception e) { android.widget.Toast.makeText(this, "No file picker", android.widget.Toast.LENGTH_LONG).show(); }
-    }
-
-    @Override
-    protected void onActivityResult(int req, int res, android.content.Intent data) {
-        if (req != REQ_DRIVER) { super.onActivityResult(req, res, data); return; }
+    private void driverPicked(int res, android.content.Intent data) {
         if (res != RESULT_OK || data == null || data.getData() == null) return;
         final android.net.Uri uri = data.getData();
         new Thread(() -> {
@@ -404,28 +473,256 @@ public class MainActivity extends SDLActivity {
             final String n = name, er = err;
             runOnUiThread(() -> {
                 if (er != null) { android.widget.Toast.makeText(this, er, android.widget.Toast.LENGTH_LONG).show(); return; }
-                restartDialog(tr("Vulkan driver") + ": " + n + "\n" + tr("Restart Halo 2 now to use it?"));
+                restartDialog(tr("Vulkan driver") + ": " + n + "
+" + tr("Restart Halo 2 now to use it?"));
             });
         }, "vk-driver-import").start();
     }
 
-    /* restarts the game (as the language change does) once the player says YES */
-    void restartDialog(String message) {
-        android.app.AlertDialog d = dialog(this)
-                .setTitle(tr("RESTART GAME"))
-                .setMessage(message)
-                .setPositiveButton(tr("YES"), (x, w) -> {
-                    android.content.Intent i = new android.content.Intent(this, RestartActivity.class);
-                    i.putExtra(RestartActivity.EXTRA_PID, android.os.Process.myPid());
-                    i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                    startActivity(i);
-                    nativeQuitGame();
-                })
-                .setNegativeButton(tr("NO"), null)
-                .create();
+    void pickVulkanDriver() {
+        android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        try { startActivityForResult(i, REQ_DRIVER); }
+        catch (Exception e) { android.widget.Toast.makeText(this, "No file picker", android.widget.Toast.LENGTH_LONG).show(); }
+    }
+
+    private android.app.AlertDialog mMapsAsking;
+    private TextView mMapsLine;
+    private long mMapsLineUntil;
+
+    /* twice a second: a community map to download or the maps of a disc this game lacks, and a download's progress */
+    private void mapsTick() {
+        String line, ask;
+        try {
+            line = nativeMapsNote();
+            ask = mMenu != null && mMenu.isShowing() ? null : nativeMapsAsk();
+            if (mMapsAsking != null) {
+                if (ask == null) mMapsAsking.dismiss();         /* the lobby is over: the question goes with it */
+                ask = null;
+            }
+        } catch (Throwable t) { return; }
+        if (line != null) {
+            if (mMapsLine == null) {        /* one steady line at the bottom (a toast fades in and out at each percent) */
+                int p = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 10, getResources().getDisplayMetrics());
+                mMapsLine = new TextView(this);
+                mMapsLine.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
+                mMapsLine.setTypeface(Typeface.DEFAULT_BOLD);
+                mMapsLine.setTextColor(Color.WHITE);
+                mMapsLine.setPadding(2 * p, p, 2 * p, p);
+                mMapsLine.setBackgroundColor(0xE0061836);
+                android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+                lp.bottomMargin = 2 * p;
+                addContentView(mMapsLine, lp);
+            }
+            mMapsLine.setText(line);
+            mMapsLine.setVisibility(android.view.View.VISIBLE);
+            mMapsLineUntil = android.os.SystemClock.uptimeMillis() + 6000;
+        } else if (mMapsLine != null && android.os.SystemClock.uptimeMillis() > mMapsLineUntil)
+            mMapsLine.setVisibility(android.view.View.GONE);
+        if (ask == null) return;
+        String[] s = ask.split("\n", 3);
+        if (s.length < 3) return;
+        final int kind = Integer.parseInt(s[0]);
+        final boolean[] yes = { false };
+        android.app.AlertDialog.Builder b = dialog(this).setTitle(s[1]).setMessage(s[2]);
+        if (kind == 1) b.setPositiveButton(tr("DOWNLOAD"), (x, w) -> yes[0] = true).setNegativeButton(tr("NOT NOW"), null);
+        else b.setPositiveButton(android.R.string.ok, null);
+        android.app.AlertDialog d = b.create();
+        mMapsAsking = d;
+        d.setOnDismissListener(x -> { mMapsAsking = null; nativeMapsAnswer(kind, yes[0]); });
         d.show();
         if (d.getButton(android.app.AlertDialog.BUTTON_POSITIVE) != null)
             d.getButton(android.app.AlertDialog.BUTTON_POSITIVE).requestFocus();
+    }
+
+    private android.app.Dialog mVote;
+    private android.view.View[] mVoteCards;
+    private TextView[] mVoteCounts, mVoteNames;
+    private TextView mVoteTitle, mVoteHint;
+    private int mVoteMine = -1, mVoteSel;
+    private long mVoteStick;
+    private String mVoteSeen = "";
+
+    private int dip(float v) { return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()); }
+    private TextView voteText(float size, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_DIP, size);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setSingleLine(true);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        return t;
+    }
+    /* a card's frame: gold for the player's own vote, light blue for the selected one */
+    private void voteFrame(int i) {
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        boolean on = i == mVoteSel, mine = i == mVoteMine;
+        g.setColor(Color.TRANSPARENT);
+        g.setStroke(dip(on || mine ? 3 : 1), mine ? 0xFFF7C83C : on ? 0xFF8CCCFF : 0xFF285A96);
+        mVoteCards[i].setForeground(g);
+        mVoteCards[i].setAlpha(on || mine ? 1.0f : 0.85f);
+    }
+    private void voteMove(int d) {
+        if (d == 0 || mVote == null) return;
+        mVoteSel = (mVoteSel + d + mVoteCards.length) % mVoteCards.length;
+        for (int i = 0; i < mVoteCards.length; i++) voteFrame(i);
+    }
+    /* the server's map vote between two matches (h2_maps.h): the maps' own pictures with their names on them. It opens by itself
+     * once per vote; Back puts it away (the vote stays) */
+    private void voteTick() {
+        String v;
+        try { v = nativeVote(); } catch (Throwable t) { return; }
+        String[] s = v == null ? null : v.split("\n");
+        if (s == null || s.length < 4) {
+            if (mVote != null) mVote.dismiss();
+            return;
+        }
+        int n = s.length - 3;
+        if (mVote == null) {
+            if (s[0].equals(mVoteSeen) || mMapsAsking != null || (mMenu != null && mMenu.isShowing())) return;
+            mVoteSeen = s[0];
+            android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+            int gap = dip(12), w = Math.min(dip(230), (int) ((m.widthPixels * 0.92f - 2 * dip(18) - (n - 1) * gap) / n));
+            w = Math.min(w, (int) (m.heightPixels * 0.62f * 220 / 207));
+            LinearLayout box = new LinearLayout(this), row = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setPadding(dip(18), dip(12), dip(18), dip(12));
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setColor(0xF2061836); bg.setStroke(dip(2), 0xFF468CD6); bg.setCornerRadius(dip(10));
+            box.setBackground(bg);
+            mVoteTitle = voteText(20, Color.WHITE, true);
+            mVoteTitle.setGravity(Gravity.CENTER_HORIZONTAL);
+            mVoteTitle.setPadding(0, 0, 0, dip(10));
+            box.addView(mVoteTitle, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            row.setGravity(Gravity.CENTER_HORIZONTAL);
+            mVoteCards = new android.view.View[n];
+            mVoteCounts = new TextView[n];
+            mVoteNames = new TextView[n];
+            for (int i = 0; i < n; i++) {
+                final int choice = i;
+                String[] c = s[i + 3].split("\t");
+                String[] name = (c.length > 1 ? c[1] : "").split("  -  ", 2);
+                android.widget.FrameLayout card = new android.widget.FrameLayout(this);
+                android.widget.ImageView pic = new android.widget.ImageView(this);
+                int[] px = nativeVoteCard(i);
+                if (px != null) pic.setImageBitmap(android.graphics.Bitmap.createBitmap(px, 220, 207, android.graphics.Bitmap.Config.ARGB_8888));
+                pic.setScaleType(android.widget.ImageView.ScaleType.FIT_XY);
+                card.addView(pic, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                boolean lacks = c.length > 2 && c[2].equals("1");
+                if (lacks) {
+                    TextView q = voteText(56, 0xFF6096D2, true);
+                    q.setText("?");
+                    android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+                    lp.topMargin = dip(24);
+                    card.addView(q, lp);
+                }
+                LinearLayout foot = new LinearLayout(this);
+                foot.setOrientation(LinearLayout.VERTICAL);
+                foot.setPadding(dip(12), 0, dip(10), dip(10));
+                mVoteNames[i] = voteText(21, Color.WHITE, true);
+                mVoteNames[i].setText(name[0]);
+                TextView type = voteText(14, 0xFFB0D0F2, false);
+                type.setText(name.length > 1 ? name[1] : "");
+                foot.addView(mVoteNames[i]);
+                foot.addView(type);
+                if (lacks) {
+                    TextView no = voteText(13, 0xFFFFA83C, true);
+                    no.setText(tr("You don't have this map"));
+                    foot.addView(no);
+                }
+                card.addView(foot, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+                mVoteCounts[i] = voteText(18, Color.WHITE, true);
+                mVoteCounts[i].setGravity(Gravity.CENTER);
+                android.widget.FrameLayout.LayoutParams cp = new android.widget.FrameLayout.LayoutParams(dip(34), dip(30), Gravity.TOP | Gravity.END);
+                cp.topMargin = cp.rightMargin = dip(8);
+                card.addView(mVoteCounts[i], cp);
+                card.setClickable(true);                    /* touch and mouse */
+                card.setFocusable(false);                   /* or Android eats the first direction press after a touch */
+                card.setContentDescription(name[0]);
+                card.setOnClickListener(x -> { mVoteSel = choice; nativeVoteCast(choice); voteTick(); });
+                card.setOnHoverListener((x, e) -> {
+                    if (e.getAction() == android.view.MotionEvent.ACTION_HOVER_ENTER) voteMove(choice - mVoteSel);
+                    return false;
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, w * 207 / 220);
+                if (i > 0) lp.leftMargin = gap;
+                row.addView(card, lp);
+                mVoteCards[i] = card;
+            }
+            box.addView(row);
+            mVoteHint = voteText(13, 0xFF96B2D2, false);
+            mVoteHint.setGravity(Gravity.CENTER_HORIZONTAL);
+            mVoteHint.setPadding(0, dip(10), 0, 0);
+            box.addView(mVoteHint, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            mVote = new android.app.Dialog(this) {
+                /* a controller (buttons, D-pad, left stick) or a keyboard. A button held from before is let go for the
+                 * game too, as in SettingsMenu */
+                @Override
+                public boolean dispatchKeyEvent(KeyEvent ev) {
+                    if (ev.getAction() != KeyEvent.ACTION_DOWN) { SettingsMenu.toSdl(ev); return true; }
+                    switch (ev.getKeyCode()) {
+                    case KeyEvent.KEYCODE_DPAD_LEFT: case KeyEvent.KEYCODE_DPAD_UP: case KeyEvent.KEYCODE_BUTTON_L1:
+                        voteMove(-1); return true;
+                    case KeyEvent.KEYCODE_DPAD_RIGHT: case KeyEvent.KEYCODE_DPAD_DOWN: case KeyEvent.KEYCODE_BUTTON_R1: case KeyEvent.KEYCODE_TAB:
+                        voteMove(1); return true;
+                    case KeyEvent.KEYCODE_BUTTON_A: case KeyEvent.KEYCODE_DPAD_CENTER: case KeyEvent.KEYCODE_ENTER:
+                    case KeyEvent.KEYCODE_NUMPAD_ENTER: case KeyEvent.KEYCODE_SPACE: case KeyEvent.KEYCODE_Z:
+                        if (ev.getRepeatCount() == 0) { nativeVoteCast(mVoteSel); voteTick(); }
+                        return true;
+                    case KeyEvent.KEYCODE_BUTTON_B: case KeyEvent.KEYCODE_BACK: case KeyEvent.KEYCODE_BUTTON_START:
+                    case KeyEvent.KEYCODE_ESCAPE: case KeyEvent.KEYCODE_X:
+                        if (ev.getRepeatCount() == 0) dismiss();
+                        return true;
+                    }
+                    return super.dispatchKeyEvent(ev);
+                }
+                @Override
+                public boolean dispatchGenericMotionEvent(android.view.MotionEvent ev) {
+                    if (!padSource(ev.getSource())) return super.dispatchGenericMotionEvent(ev);
+                    float x = ev.getAxisValue(android.view.MotionEvent.AXIS_HAT_X);
+                    if (Math.abs(x) < 0.5f) x = ev.getAxisValue(android.view.MotionEvent.AXIS_X);
+                    long now = android.os.SystemClock.uptimeMillis();
+                    if (Math.abs(x) < 0.5f) {
+                        mVoteStick = 0;
+                        try { org.libsdl.app.SDLControllerManager.handleJoystickMotionEvent(ev); } catch (Throwable t) { }
+                    } else if (mVoteStick == 0 || now - mVoteStick > 300) { mVoteStick = now; voteMove(x > 0 ? 1 : -1); }
+                    return true;
+                }
+            };
+            mVote.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+            mVote.setContentView(box);
+            mVote.setCanceledOnTouchOutside(false);
+            mVote.setOnDismissListener(x -> mVote = null);
+            if (mVote.getWindow() != null) {
+                mVote.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+                mVote.getWindow().setLayout(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            }
+            mVoteMine = -1;
+            mVoteSel = 0;
+            Window vw = mVote.getWindow();      /* the system bars stay hidden, as for the settings menu */
+            if (vw != null) vw.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+            mVote.show();
+            if (vw != null) {
+                vw.getDecorView().setSystemUiVisibility(getWindow().getDecorView().getSystemUiVisibility());
+                vw.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+            }
+        }
+        if (n != mVoteCards.length) return;
+        mVoteTitle.setText(tr("VOTE FOR THE NEXT MAP") + "  " + s[1]);
+        mVoteMine = Integer.parseInt(s[2]);
+        for (int i = 0; i < n; i++) {
+            String count = s[i + 3].split("\t")[0];
+            boolean some = !count.equals("0");
+            mVoteCounts[i].setText(count);
+            mVoteCounts[i].setTextColor(some ? 0xFF141828 : 0xFFAAC4E2);
+            mVoteCounts[i].setBackgroundColor(some ? 0xFFF7C83C : 0xC0081C3C);
+            mVoteNames[i].setTextColor(i == mVoteMine ? 0xFFFFE078 : Color.WHITE);
+            voteFrame(i);
+        }
+        mVoteHint.setText(tr(mVoteMine >= 0 ? "Your vote is in. You can change it until the time is up." : "The map with the most votes is played next."));
     }
 
     private void askRestart() {
@@ -433,9 +730,13 @@ public class MainActivity extends SDLActivity {
         try { lang = nativeSettingValue("language"); } catch (Throwable t) { return; }
         if (sLangStart < 0 || lang < 0 || lang == sLangStart || lang == sLangAsked) return;
         sLangAsked = lang;
+        restartDialog(tr("Restart Halo 2 now to use the new language?"));
+    }
+
+    private void restartDialog(String message) {
         android.app.AlertDialog d = dialog(this)
                 .setTitle(tr("RESTART GAME"))
-                .setMessage(tr("Restart Halo 2 now to use the new language?"))
+                .setMessage(message)
                 .setPositiveButton(tr("YES"), (x, w) -> {
                     android.content.Intent i = new android.content.Intent(this, RestartActivity.class);
                     i.putExtra(RestartActivity.EXTRA_PID, android.os.Process.myPid());

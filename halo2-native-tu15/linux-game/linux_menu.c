@@ -39,6 +39,9 @@
 #include <dirent.h>
 #include <stddef.h>
 #include <sys/stat.h>
+#include "../src/h2_voices.h"
+#include "../src/h2_maps.h"
+#include <sys/wait.h>
 
 /* android/app_menu.c */
 int app_menu_setting_count(void);
@@ -120,6 +123,14 @@ static const Text TEXTS[] = {
     { "vibration", "Controller vibration",
       "Lets the controllers rumble. Off keeps every controller still, also one left plugged in while you play with "
       "the mouse." },
+    { "gyro_aim", "Gyro aim",
+      "Tilt the controller or the handheld to aim. It needs a gyro: PlayStation 4 and 5 controllers, Switch controllers and many handhelds have one, Xbox controllers do not. Off in Xbox Live and XLink Kai games." },
+    { "gyro_sens", "Gyro sensitivity",
+      "How far the view turns for each movement of the controller or handheld." },
+    { "gyro_invert_x", "Invert gyro left and right",
+      "Turning the controller or handheld to the left looks right." },
+    { "gyro_invert_y", "Invert gyro up and down",
+      "Tilting the controller or handheld up looks down." },
     { "public_server", "Public server",
       "Lists USA West Slayer, the public online server, in System Link's Available Games." },
     /* AUDIO (the PC's AUDIO tab, settings_table.json: the same words, so the same translations) */
@@ -133,16 +144,16 @@ static const Text TEXTS[] = {
     { "vol_effects", "Effects", "Weapons, explosions, vehicles, footsteps and the menus." },
     { "vol_ambient", "Ambient", "Wind, water, machinery and other background sound." },
     { "language", "Language",
-      "The game's text and this menu. The menu changes at once, the game's text the next time the game starts. "
-      "The voices are your disc's own." },
+      "The game's text and this menu. The menu changes at once, the game's text the next time the game starts." },
 };
 /* each tab's settings, in order (names: settings.txt's); "*fullscreen" and "*gear" are the window and touch rows */
-static const char *const TAB_ROWS[TAB_COUNT][8] = {
+static const char *const TAB_ROWS[TAB_COUNT][12] = {
     { "resolution", "*fullscreen", "vsync", "widescreen", "frame_rate", "show_fps", "cutscene_fill" },
     { "hires_textures", "aa", "anisotropy", "smooth_motion", "motion_blur", "draw_distance" },
     { "fov", "center_crosshair", "button_prompts", "language", "public_server", "*gear" },
     { "speakers", "reverb", "vol_master", "vol_music", "vol_dialogue", "vol_effects", "vol_ambient" },
-    { "vibration", "mouse_aim", "mouse_sens", "mouse_invert", "crouch_toggle", "zoom_hold" },
+    { "vibration", "mouse_aim", "mouse_sens", "mouse_invert", "crouch_toggle", "zoom_hold",
+      "gyro_aim", "gyro_sens", "gyro_invert_x", "gyro_invert_y" },
 };
 static const int PROMPT_ORDER[] = { 0, 1, 2, 5, 3, 6, 4 };
 static const char *const PROMPT_NAMES[] = { "Match device", "Xbox", "PlayStation 4", "Switch Pro", "Keyboard",
@@ -319,7 +330,7 @@ static void rows_build(void)
         SDL_free(t);
         if (n > 0) s_has_touch = 1;
     }
-    for (i = 0; i < 8 && TAB_ROWS[s_tab][i]; i++) {
+    for (i = 0; i < 12 && TAB_ROWS[s_tab][i]; i++) {
         const char *name = TAB_ROWS[s_tab][i];
         if (!strcmp(name, "*fullscreen")) {
             if (app_linux_fullscreen(-1) >= 0) s_rows[s_nrows++].kind = R_FULLSCREEN;
@@ -355,6 +366,7 @@ static const Text *row_text_en(int r)
     if (s_rows[r].kind == R_KEYS_RESET) return &T_KEYS_RESET;
     if (s_rows[r].kind == R_KEY) {
         const KbAction *a = &kb_actions[s_rows[r].setting];
+        key.name = "";      /* row_text compares it */
         key.label = T(a->label);
         if (s_listen)
             snprintf(help, sizeof help, T("Press a key, a mouse button or the wheel for \"%s\". Esc cancels, Delete "
@@ -376,6 +388,18 @@ static const Text *row_text_en(int r)
     return s_rows[r].kind == R_CLOSE ? &T_CLOSE : &T_QUIT;
 }
 
+/* the Language row: whether the chosen language has a voice pack (Voices/<Language>, h2_voices.h) */
+static const char *voices_help(int lang)
+{
+    static int have, last = -1;
+    static Uint64 at;
+    Uint64 now = SDL_GetTicks();
+    if (lang != last || now - at > 2000) { last = lang; at = now; have = h2_voices_installed(getenv("H2_DIR"), lang, NULL, 0); }
+    if (!lang && have) return NULL;         /* English is the game's own: the row's plain help */
+    return T(have ? "Text and campaign voices: you have this language's voice pack. The game changes the next time it starts."
+                  : "Text only. The campaign's voices in this language need a voice pack: add one in the Halo 2 Settings app.");
+}
+
 /* row r's name and help in the menu's language */
 static const Text *row_text(int r)
 {
@@ -386,6 +410,7 @@ static const Text *row_text(int r)
     t.label = T(e->label);
     t.help = T(e->help);
     if (is_hires_row(r) && hires_help()) t.help = hires_help();
+    if (!strcmp(e->name, "language") && voices_help(app_menu_value("language"))) t.help = voices_help(app_menu_value("language"));
     return &t;
 }
 
@@ -419,7 +444,7 @@ static void value_text(int r, char *out, size_t n)
     } else if (!strcmp(name, "frame_rate")) snprintf(out, n, "%d fps", v ? 60 : 30);
     else if (!strcmp(name, "fov")) snprintf(out, n, "%d\xC2\xB0", v);
     else if (!strcmp(name, "anisotropy")) { if (v < 2) snprintf(out, n, "%s", T("Off")); else snprintf(out, n, "%dx", v); }
-    else if (!strcmp(name, "draw_distance") || !strcmp(name, "mouse_sens") || !strncmp(name, "vol_", 4))
+    else if (!strcmp(name, "draw_distance") || !strcmp(name, "mouse_sens") || !strcmp(name, "gyro_sens") || !strncmp(name, "vol_", 4))
         snprintf(out, n, "%d%%", v);
     else if (!strcmp(name, "speakers")) snprintf(out, n, "%s", T(v == 2 ? "5.1 surround" : v ? "Headphones (3D)" : "Stereo"));
     else if (!strcmp(name, "aa")) snprintf(out, n, "%s", v ? "SMAA" : T("Off"));
@@ -427,6 +452,7 @@ static void value_text(int r, char *out, size_t n)
         static const char *const W[] = { "Off (4:3)", "Auto (monitor)", "16:9", "16:10", "21:9" };
         snprintf(out, n, "%s", v >= 0 && v <= 4 ? T(W[v]) : "?");
     }
+    else if (!strcmp(name, "gyro_aim")) snprintf(out, n, "%s", T(v == 2 ? "While zoomed" : v ? "Always" : "Off"));
     else if (!strcmp(name, "crouch_toggle")) snprintf(out, n, "%s", T(v ? "Toggle" : "Hold"));
     else if (!strcmp(name, "zoom_hold")) snprintf(out, n, "%s", T(v ? "Hold" : "Toggle"));
     else if (!strcmp(name, "button_prompts")) snprintf(out, n, "%s", v >= 0 && v <= 6 ? T(PROMPT_NAMES[v]) : "?");
@@ -664,16 +690,28 @@ static int s_hit_slot_x[KB_SLOTS][2];
 static int s_hit_yes[2][4];     /* the prompt's NO and YES */
 static int s_scroll;            /* the first row shown */
 static int s_quit_only;         /* the ESC prompt: only "Quit Halo 2?", no settings behind it */
+/* s_quit 5: a server's maps this game lacks (h2_maps.c), alone over the game like the ESC prompt */
+static int s_maps_kind;
+static char s_maps_title[120], s_maps_msg[800];
+/* s_quit 6: the server's map vote (h2_maps.h), alone over the game too; it opens by itself once per vote */
+static H2Vote s_vote;
+static uint32_t s_vote_seen;
+static int s_vote_sel, s_hit_vote[H2_VOTE_MAX][4];
 static volatile int s_quitting; /* yes was said: saving the campaign, then the game ends */
 
 /* the Yes/No box (the quit prompt, the firewall question) at bx, by */
 static void draw_prompt_box(int bx, int by, int bw, int bh)
 {
-    int fw = s_quit == 3, rs = s_quit == 4, big = fw || rs, i;
-    const char *q = fw ? T("Allow System Link through the firewall?") : rs ? T("RESTART GAME") : T("Quit Halo 2?");
+    int fw = s_quit == 3, rs = s_quit == 4, mp = s_quit == 5, big = fw || rs, i;
+    const char *q = mp ? s_maps_title : fw ? T("Allow System Link through the firewall?") : rs ? T("RESTART GAME") : T("Quit Halo 2?");
     chamfer(bx, by, bx + bw, by + bh, U(18), C_PANEL, C_LIT_EDGE, U(2) > 0 ? U(2) : 1);
-    text(bx + (bw - text_w(q, (float)U(26))) / 2, by + U(22), q, (float)U(26), C_WHITE);
-    if (fw) {
+    {
+        float px = (float)U(26), tw = text_w(q, px), room = bw - 2 * U(20);
+        if (tw > room) { px *= room / tw; tw = text_w(q, px); }
+        text(bx + (bw - tw) / 2, by + U(22), q, px, C_WHITE);
+    }
+    if (mp) text_wrap(bx + U(30), by + U(66), bw - U(60), s_maps_msg, (float)U(18), C_TEXT, U(24), 6);
+    else if (fw) {
         char m[240];
         snprintf(m, sizeof m, T("This PC's firewall (%s) blocks the answers of other machines, so their System Link "
                  "games and servers do not show here. Yes opens UDP port 30740 for the game."), h2_fw_tool());
@@ -689,20 +727,97 @@ static void draw_prompt_box(int bx, int by, int bw, int bh)
         text(bx + (bw - text_w(m, (float)U(16))) / 2, by + U(58), m, (float)U(16), C_DIM);
     }
     for (i = 0; i < 2; i++) {
-        const char *s = i ? (fw ? T("YES, ALLOW") : T("YES")) : T("NO");
-        int w = U(big ? 180 : 140), x0 = bx + bw / 2 + (i ? U(20) : -U(20) - w);
+        const char *s = mp ? (!i ? T("NOT NOW") : s_maps_kind == H2_MAPS_ASK_DISC ? T("ADD FROM DISC") : T("DOWNLOAD"))
+                      : i ? (fw ? T("YES, ALLOW") : T("YES")) : T("NO");
+        int w = U(mp ? 220 : big ? 180 : 140), x0 = bx + bw / 2 + (i ? U(20) : -U(20) - w);
         int y0 = by + bh - U(78), on = s_quit_yes == i;
         chamfer(x0, y0, x0 + w, y0 + U(44), U(8), on ? C_LIT : C_HELP_BG, on ? C_LIT_EDGE : C_EDGE,
                 U(1.5f) > 0 ? U(1.5f) : 1);
-        text(x0 + (w - text_w(s, (float)U(22))) / 2, y0 + U(10), s, (float)U(22), on ? C_YELLOW : C_TEXT);
+        {
+            float px = (float)U(22), tw = text_w(s, px), room = (float)(w - 2 * U(10));
+            int top = y0 + U(10);
+            if (tw > room) { top += (int)(px * (1 - room / tw) * 0.6f); px *= room / tw; tw = text_w(s, px); }
+            text(x0 + (w - tw) / 2, top, s, px, on ? C_YELLOW : C_TEXT);
+        }
         s_hit_yes[i][0] = x0; s_hit_yes[i][1] = y0; s_hit_yes[i][2] = x0 + w; s_hit_yes[i][3] = y0 + U(44);
     }
+}
+
+/* three cards: the map's picture (the game's own, from the player's files), its name, the game type, the votes */
+static uint8_t s_vote_pic[H2_VOTE_MAX][2][H2_PIC_W * H2_PIC_H * 4];     /* [1]: selected */
+#define VOTE_CARD 248       /* a card's width, in the menu's units */
+#define VOTE_GAP 16
+#define VOTE_PIC (VOTE_CARD * H2_PIC_H / H2_PIC_W)
+static uint32_t vote_width(int n) { int w = n * VOTE_CARD + (n - 1) * VOTE_GAP + 52; return (uint32_t)(w < 560 ? 560 : w); }
+#define VOTE_HEIGHT (74 + VOTE_PIC + 42)
+static void text_fit(int x, int y, const char *s, float px, int room, uint32_t c)
+{
+    float w = text_w(s, px);
+    if (w > room) { y += (int)(px * (1 - room / w) * 0.6f); px *= room / w; }
+    text(x, y, s, px, c);
+}
+static void vote_picture(int x0, int y0, int w, int h, const uint8_t *p)
+{
+    int x, y, k;
+    for (y = 0; y < h; y++) {
+        float v = (y + 0.5f) * H2_PIC_H / h - 0.5f;
+        int j = v < 0 ? 0 : (int)v, j2 = j + 1 < H2_PIC_H ? j + 1 : j;
+        float b = v < 0 ? 0 : v - j;
+        for (x = 0; x < w; x++) {
+            float u = (x + 0.5f) * H2_PIC_W / w - 0.5f, c[3];
+            int i = u < 0 ? 0 : (int)u, i2 = i + 1 < H2_PIC_W ? i + 1 : i;
+            float a = u < 0 ? 0 : u - i;
+            const uint8_t *q = p + (j * H2_PIC_W + i) * 4, *q2 = p + (j * H2_PIC_W + i2) * 4;
+            const uint8_t *r = p + (j2 * H2_PIC_W + i) * 4, *r2 = p + (j2 * H2_PIC_W + i2) * 4;
+            for (k = 0; k < 3; k++) c[k] = (q[k] * (1 - a) + q2[k] * a) * (1 - b) + (r[k] * (1 - a) + r2[k] * a) * b;
+            put(x0 + x, y0 + y, RGB((int)(c[2] + 0.5f), (int)(c[1] + 0.5f), (int)(c[0] + 0.5f)), 255);
+        }
+    }
+}
+static void draw_vote_box(int bw, int bh)
+{
+    char t[128];
+    const char *m;
+    float px = (float)U(24), tw;
+    int i, k, cw = U(VOTE_CARD), ch = U(VOTE_PIC), top = U(74), total = s_vote.total > 0 ? s_vote.total : 1;
+    int x0 = (bw - s_vote.n * cw - (s_vote.n - 1) * U(VOTE_GAP)) / 2;
+    chamfer(0, 0, bw, bh, U(18), C_PANEL, C_LIT_EDGE, U(2) > 0 ? U(2) : 1);
+    snprintf(t, sizeof t, "%s  %d", T("VOTE FOR THE NEXT MAP"), s_vote.secs);
+    tw = text_w(t, px);
+    if (tw > bw - 2 * U(20)) { px *= (bw - 2 * U(20)) / tw; tw = text_w(t, px); }
+    text((bw - tw) / 2, U(18), t, px, C_WHITE);
+    fill(U(26), U(56), bw - U(26), U(60), RGB(16, 44, 88));             /* the time left */
+    fill(U(26), U(56), U(26) + (bw - 2 * U(26)) * s_vote.secs / total, U(60), s_vote.secs <= 5 ? RGB(247, 148, 29) : RGB(96, 178, 250));
+    for (i = 0; i < s_vote.n; i++, x0 += cw + U(VOTE_GAP)) {
+        int on = i == s_vote_sel, mine = i == s_vote.mine, x1 = x0 + cw, y1 = top + ch, e = mine || on ? U(3) : U(1);
+        uint32_t c = mine ? RGB(247, 200, 60) : on ? RGB(140, 204, 255) : C_EDGE;
+        if (e < 1) e = 1;
+        vote_picture(x0, top, cw, ch, s_vote_pic[i][on]);
+        if (s_vote.lacks[i]) text(x0 + (cw - text_w("?", (float)U(76))) / 2, top + U(42), "?", (float)U(76), RGB(96, 150, 210));
+        fill(x1 - U(46), top + U(8), x1 - U(8), top + U(40), s_vote.votes[i] ? RGB(247, 200, 60) : RGB(8, 28, 60));      /* the votes */
+        snprintf(t, sizeof t, "%d", s_vote.votes[i]);
+        text(x1 - U(27) - text_w(t, (float)U(20)) / 2, top + U(14), t, (float)U(20), s_vote.votes[i] ? RGB(20, 24, 40) : C_TEXT);
+        k = y1 - U(30);                                                 /* the text on the picture's dark foot, from the bottom up */
+        if (s_vote.lacks[i]) { text_fit(x0 + U(14), k, T("You don't have this map"), (float)U(14), cw - U(26), RGB(255, 168, 60)); k -= U(20); }
+        text_fit(x0 + U(14), k, s_vote.type[i], (float)U(15), cw - U(26), RGB(176, 208, 242));
+        text_fit(x0 + U(14), k - U(30), s_vote.map[i], (float)U(24), cw - U(26), mine ? C_YELLOW : C_WHITE);
+        for (k = 0; k < e; k++) {
+            fill(x0 + k, top + k, x1 - k, top + k + 1, c); fill(x0 + k, y1 - k - 1, x1 - k, y1 - k, c);
+            fill(x0 + k, top + k, x0 + k + 1, y1 - k, c); fill(x1 - k - 1, top + k, x1 - k, y1 - k, c);
+        }
+        s_hit_vote[i][0] = x0; s_hit_vote[i][1] = top; s_hit_vote[i][2] = x1; s_hit_vote[i][3] = y1;
+    }
+    m = s_vote.mine >= 0 ? T("Your vote is in. You can change it until the time is up.") : T("The map with the most votes is played next.");
+    px = (float)U(15); tw = text_w(m, px);
+    if (tw > bw - 2 * U(20)) { px *= (bw - 2 * U(20)) / tw; tw = text_w(m, px); }
+    text((bw - tw) / 2, bh - U(29), m, px, C_DIM);
 }
 
 /* the ESC prompt alone: the picture is the box */
 static void draw_quit_only(void)
 {
     memset(s_px, 0, (size_t)s_w * s_h * 4);
+    if (s_quit == 6) { draw_vote_box((int)s_w, (int)s_h); return; }
     draw_prompt_box(0, 0, (int)s_w, (int)s_h);
 }
 
@@ -942,6 +1057,13 @@ static int fps_overlay(uint32_t sh, VkrOverlay *o)
     return 1;
 }
 
+/* centred in a panel w wide, smaller when the words of a language need it */
+static void text_mid(float w, int top, const char *s, float px, uint32_t c)
+{
+    float tw = text_w(s, px), room = w - 2 * U(20);
+    if (tw > room && tw > 0) { top += (int)(px * (1 - room / tw) * 0.6f); px *= room / tw; tw = text_w(s, px); }
+    text((w - tw) / 2, top, s, px, c);
+}
 /* ---- the first start's shader build (as the PC's "PREPARING SHADERS", overlay.c draw_build) ---- */
 static uint8_t *s_bld_px;
 static uint32_t s_bld_w, s_bld_h;
@@ -977,19 +1099,19 @@ static int build_overlay(uint32_t sw, uint32_t sh, VkrOverlay *o)
         chamfer(0, 0, (int)w, (int)h, U(22), C_PANEL, C_BAND_EDGE, U(2) > 1 ? U(2) : 2);
         {
             const char *t = T("PREPARING SHADERS");
-            text((w - text_w(t, (float)U(28))) / 2, U(18), t, (float)U(28), C_WHITE);
+            text_mid(w, U(18), t, (float)U(28), C_WHITE);
             t = T("Building shaders so the game plays smoothly.");
-            text((w - text_w(t, (float)U(17))) / 2, U(62), t, (float)U(17), C_TEXT);
+            text_mid(w, U(62), t, (float)U(17), C_TEXT);
         }
         bx0 = U(40); bx1 = (int)w - U(40); by = U(96);
         fill(bx0, by, bx1, by + U(22), RGB(16, 44, 86));
         fillx = total > 0 ? bx0 + (int)((double)(bx1 - bx0) * done / total) : bx0;
         fill(bx0, by, fillx, by + U(22), C_CYAN);
         snprintf(line, sizeof line, T("%d of %d"), done, total);
-        text((w - text_w(line, (float)U(17))) / 2, U(126), line, (float)U(17), C_WHITE);
+        text_mid(w, U(126), line, (float)U(17), C_WHITE);
         {
             const char *t = T("First start only. B or Esc: play now, the rest builds behind.");
-            text((w - text_w(t, (float)U(14))) / 2, (int)h - U(40), t, (float)U(14), C_DIM);
+            text_mid(w, (int)h - U(40), t, (float)U(14), C_DIM);
         }
         s_px = keep; s_w = kw; s_h = kh; s_u = ku;
     }
@@ -1061,6 +1183,15 @@ static int hint_overlay(uint32_t sw, uint32_t sh, VkrOverlay *o)
     float k = sh / 800.0f;
     uint32_t w, h;
     int dirty = 0;
+    static int note_seq, note_on;       /* a map download's line (h2_maps.c) takes the hint's place */
+    char line[240];
+    if (h2_maps_note(&note_seq, line, sizeof line)) {
+        snprintf(s_hint_line[0], sizeof s_hint_line[0], "%s", line);
+        s_hint_line[1][0] = 0;
+        s_hint_from = s_hint_seen = now;
+        s_hint_until = now + 6000;
+        note_on = dirty = 1;
+    }
     if (!s_hint_from) {         /* the first frame: 10 s in (past the start screens), for 12 s */
         if (getenv("H2_TEST_TOUCH") && getenv("H2_TEST_TOUCH")[0] == '1') s_has_touch = 1;
         if (app_menu_value("settings_hint") != 0 && !g_h2_vista_removed) { s_hint_from = UINT64_MAX; return 0; }
@@ -1074,6 +1205,7 @@ static int hint_overlay(uint32_t sw, uint32_t sh, VkrOverlay *o)
     if (now < s_hint_from || now >= s_hint_until) {
         if (now >= s_hint_until && s_hint_until) {
             s_hint_until = 0;
+            if (note_on) { note_on = 0; return 0; }
             if (!g_h2_vista_removed) app_menu_set_value("settings_hint", 1);
             fprintf(stderr, "[MENU] settings hint shown\n");
         }
@@ -1128,6 +1260,23 @@ static int hint_overlay(uint32_t sw, uint32_t sh, VkrOverlay *o)
 
 /* ---- input, on the main thread ---- */
 static void close_menu(void);
+
+/* the maps question answered (s_quit 5) */
+static void maps_answer(int yes)
+{
+    int kind = s_maps_kind;
+    h2_maps_answer(kind, yes);
+    fprintf(stderr, "[MENU] this server's maps: %s\n", yes ? "yes" : "not now");
+    close_menu();
+    if (yes && kind == H2_MAPS_ASK_DISC && getenv("APPIMAGE")) {    /* Halo 2 Settings, EXTRAS: beside the game */
+        pid_t c = fork();
+        if (c == 0) {
+            if (fork() == 0) { setsid(); execl(getenv("APPIMAGE"), getenv("APPIMAGE"), "--settings", (char *)NULL); }
+            _exit(0);
+        }
+        if (c > 0) waitpid(c, NULL, 0);
+    }
+}
 
 /* the player closes the menu (Close, B/Esc, F1, a tap outside): with a new language, ask to restart first */
 static void close_menu_player(void)
@@ -1270,7 +1419,7 @@ static void change(int dir)
         }
         if (!strcmp(name, "anisotropy")) v = ord_step(ANISO_ORDER, 5, v, dir);
         else if (!strcmp(name, "button_prompts")) v = ord_step(PROMPT_ORDER, 7, v, dir);
-        else if (!strcmp(name, "mouse_sens")) v = ord_step(SENS_ORDER, (int)(sizeof SENS_ORDER / sizeof SENS_ORDER[0]), v, dir);
+        else if (!strcmp(name, "mouse_sens") || !strcmp(name, "gyro_sens")) v = ord_step(SENS_ORDER, (int)(sizeof SENS_ORDER / sizeof SENS_ORDER[0]), v, dir);
         else {
             v += dir * step;
             if (hi - lo == 1) v = v > hi ? lo : (v < lo ? hi : v);     /* a switch wraps */
@@ -1417,6 +1566,8 @@ static void quit_game(void)
 static void press(void)
 {
     if (s_quit == 3) { fw_answer(s_quit_yes); return; }
+    if (s_quit == 5) { maps_answer(s_quit_yes); return; }
+    if (s_quit == 6) { h2_vote_cast(s_vote_sel); h2_vote_get(&s_vote); s_dirty = 1; return; }
     if (s_quit == 4) {
         if (s_quit_yes) {
             s_restart_wanted = 1;
@@ -1449,6 +1600,7 @@ static void back(void)
 {
     if (s_listen) { s_listen = 0; s_dirty = 1; }
     else if (s_quit == 3) fw_answer(0);
+    else if (s_quit == 5) maps_answer(0);
     else if (s_quit == 4) close_menu();
     else if (s_quit && s_quit_only) close_menu();
     else if (s_quit) { s_quit = 0; s_dirty = 1; }
@@ -1459,6 +1611,11 @@ static void back(void)
 static void move(int dir)
 {
     if (s_listen) return;
+    if (s_quit == 6) {
+        s_vote_sel = (s_vote_sel + (dir == 2 || dir == 4 ? 1 : s_vote.n - 1)) % s_vote.n;
+        s_dirty = 1;
+        return;
+    }
     if (s_quit) {
         if (dir == 3 || dir == 4) { s_quit_yes = dir == 4; s_dirty = 1; }
         return;
@@ -1593,6 +1750,11 @@ static void menu_mouse(const SDL_Event *e)
     if (e->type == SDL_EVENT_MOUSE_MOTION) {
         if (s_listen || !mouse_at(e->motion.windowID, e->motion.x, e->motion.y, &x, &y)) return;
         s_keyboard_style = 1;
+        if (s_quit == 6) {
+            for (i = 0; i < s_vote.n; i++)
+                if (in_box(x, y, s_hit_vote[i]) && s_vote_sel != i) { s_vote_sel = i; s_dirty = 1; }
+            return;
+        }
         if (s_quit) {
             for (i = 0; i < 2; i++)
                 if (in_box(x, y, s_hit_yes[i]) && s_quit_yes != i) { s_quit_yes = i; s_dirty = 1; }
@@ -1611,6 +1773,11 @@ static void menu_mouse(const SDL_Event *e)
     if (s_listen) { key_bind_vk(xbox_InputSdlButtonToVk(e->button.button)); return; }
     if (!mouse_at(e->button.windowID, e->button.x, e->button.y, &x, &y)) return;
     s_keyboard_style = 1;
+    if (s_quit == 6) {
+        for (i = 0; i < s_vote.n; i++)
+            if (in_box(x, y, s_hit_vote[i])) { s_vote_sel = i; press(); return; }
+        return;
+    }
     if (s_quit) {
         for (i = 0; i < 2; i++)
             if (in_box(x, y, s_hit_yes[i])) { s_quit_yes = i; press(); return; }
@@ -1681,7 +1848,7 @@ int linux_menu_event(const SDL_Event *e)
         took = 1;
     } else if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_F1 && !e->key.repeat && !s_listen) {
         s_keyboard_style = 1;
-        if (s_open) { if (s_quit == 4) close_menu(); else close_menu_player(); }
+        if (s_open) { if (s_quit == 5) maps_answer(0); else if (s_quit == 4) close_menu(); else close_menu_player(); }
         else if (!s_quitting) open_menu_player();
         took = 1;
     } else if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_ESCAPE && !s_open) {
@@ -1818,6 +1985,39 @@ int vkr_desktop_overlay(uint32_t sw, uint32_t sh, VkrOverlay *o, int max)
             app_menu_hold(running);
         }
     }
+    if (s_open && s_quit == 5) {            /* the lobby is over: the question goes with it */
+        char t1[120], m1[800];
+        if (!h2_maps_ask(t1, sizeof t1, m1, sizeof m1)) close_menu();
+    }
+    {
+        H2Vote v;
+        int on = h2_vote_get(&v);
+        if (s_open && s_quit == 6) {
+            if (!on || v.id != s_vote_seen) close_menu();
+            else if (memcmp(&v, &s_vote, sizeof v)) { s_vote = v; s_dirty = 1; }
+        } else if (on && v.id != s_vote_seen && !s_open && !s_releasing && !s_bld_showing && !s_quitting) {
+            s_vote_seen = v.id;
+            s_vote = v;
+            s_vote_sel = 0;
+            for (int i = 0; i < v.n * 2; i++) h2_vote_card(i / 2, i & 1, s_vote_pic[i / 2][i & 1]);
+            open_menu();
+            s_quit = 6;
+            s_quit_only = 1;
+            fprintf(stderr, "[MENU] map vote: %s, %s, %s\n", v.map[0], v.n > 1 ? v.map[1] : "-", v.n > 2 ? v.map[2] : "-");
+        }
+    }
+    if (!s_open && !s_releasing && !s_bld_showing && !s_quitting) {      /* a server's maps this game lacks */
+        static uint64_t at;
+        if (SDL_GetTicks() - at > 1000) {
+            at = SDL_GetTicks();
+            if ((s_maps_kind = h2_maps_ask(s_maps_title, sizeof s_maps_title, s_maps_msg, sizeof s_maps_msg)) != 0) {
+                open_menu();
+                s_quit = 5;
+                s_quit_yes = 1;
+                s_quit_only = 1;
+            }
+        }
+    }
     if (s_open && s_hold_dir && SDL_GetTicks() >= s_hold_next) {
         move(s_hold_dir);
         s_hold_next = SDL_GetTicks() + 110;
@@ -1830,8 +2030,8 @@ int vkr_desktop_overlay(uint32_t sw, uint32_t sh, VkrOverlay *o, int max)
         if (pw < 300 || ph < 200) { pw = sw; ph = sh; }
         u = ph / 600.0f;
         if (s_quit_only) {      /* the ESC prompt: only its box, over the game */
-            pw = (uint32_t)lroundf(440 * u);
-            ph = (uint32_t)lroundf(170 * u);
+            pw = (uint32_t)lroundf((s_quit == 6 ? vote_width(s_vote.n) : s_quit == 5 ? 640 : 440) * u);
+            ph = (uint32_t)lroundf((s_quit == 6 ? VOTE_HEIGHT : s_quit == 5 ? 300 : 170) * u);
         }
         if (pw != s_w || ph != s_h || !s_px) {
             free(s_px);

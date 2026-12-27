@@ -69,6 +69,7 @@ Source: "{#BuildDir}\Config.exe"; DestDir: "{app}"; DestName: "config.exe"; Flag
 Source: "{#BuildDir}\Halo2 Updater.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; the Multiplayer Map Pack disc's maps and videos: run by Setup and by config.exe's EXTRAS page
 Source: "{#BuildDir}\halo2_mappack.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BuildDir}\halo2_voices.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; Uplift and District built from the player's Halo 2 for Windows Vista disc: run by Setup and by config.exe's EXTRAS page
 Source: "{#BuildDir}\halo2_vista.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; the hi-res texture pack's helper: config.exe and the F1 menu run it to download and install the pack
@@ -89,11 +90,8 @@ Source: "bot_starter\*.txt"; DestDir: "{app}\bot_starter"; Flags: ignoreversion 
 Source: "{#BuildDir}\h2server.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\src\webui\index.html"; DestDir: "{app}\server\webui"; Flags: ignoreversion
 Source: "..\linux-server\docker\profile-template\profile"; DestDir: "{app}\server\profile-template"; Flags: ignoreversion
-; the import tool only runs during setup; it is not installed
+; the import tool only runs during setup; it is not installed (title update 1.5's patches are inside it)
 Source: "{#BuildDir}\halo2_import.exe"; DestDir: "{tmp}"; Flags: ignoreversion deleteafterinstall
-; title update 1.5, made from the disc (scripts/convert_tu_patches.py); beside the importer
-Source: "patches\default.xbe.tu15.h2p"; DestDir: "{tmp}\patches"; Flags: ignoreversion deleteafterinstall
-Source: "patches\downloader.xbe.tu15.h2p"; DestDir: "{tmp}\patches"; Flags: ignoreversion deleteafterinstall
 #ifdef HasTextures
 ; the hi-res texture pack's download helper, run from Setup's temp folder when the texture task is chosen
 Source: "{#BuildDir}\halo2_texture_download.exe"; Flags: dontcopy
@@ -287,7 +285,67 @@ begin
   UpdY := UpdY + R.Height + ScaleY(6);
 end;
 
+{ What players changed in game_files (halo2_import --check, which moves nothing): voice files of another disc copied
+  over the game's own go to the Voices folder while installing; files that are missing or another size can be put
+  back from the disc. Only the sizes are looked at, so this takes no time. }
+var
+  MovedVoices, ChangedList: String;
+  ChangedFiles: Integer;
+  RestoreFiles: Boolean;
+
+function SlashToBack(S: String): String;
+begin
+  StringChangeEx(S, '/', '\', True);
+  Result := S;
+end;
+
+procedure CheckLog(const S: String; const Error, FirstLine: Boolean);
+var
+  L: String;
+begin
+  if Error then Exit;
+  Log('game files: ' + S);
+  if Copy(S, 1, 8) = 'CHANGED ' then
+  begin
+    ChangedFiles := ChangedFiles + 1;
+    if ChangedFiles <= 4 then
+    begin
+      if ChangedList <> '' then ChangedList := ChangedList + ', ';
+      ChangedList := ChangedList + ExtractFileName(SlashToBack(Copy(S, 9, Length(S))));
+    end;
+  end
+  else if Copy(S, 1, 5) = 'MOVE ' then
+  begin
+    L := Copy(S, 6, Length(S));
+    L := Copy(L, 1, Pos(' ', L) - 1);
+    if L <> 'English' then
+    begin
+      if MovedVoices <> '' then MovedVoices := MovedVoices + ', ';
+      MovedVoices := MovedVoices + L;
+    end;
+  end;
+end;
+
+procedure CheckGameFiles(Verb, Dir: String);
+var
+  Code: Integer;
+begin
+  MovedVoices := '';
+  ChangedList := '';
+  ChangedFiles := 0;
+  try
+    if not FileExists(ExpandConstant('{tmp}\halo2_import.exe')) then ExtractTemporaryFile('halo2_import.exe');
+    if not ExecAndLogOutput(ExpandConstant('{tmp}\halo2_import.exe'), Verb + ' "' + Dir + '"', '', SW_HIDE,
+        ewWaitUntilTerminated, Code, @CheckLog) then
+      Log('The game files could not be checked.');
+  except
+    Log('The game files could not be checked: ' + GetExceptionMessage);
+  end;
+end;
+
 procedure FillUpdatePage;
+var
+  Extra: String;
 begin
   { Rebuilt each time it is shown: Back on the folder page can choose another folder. }
   if UpdPanel <> nil then UpdPanel.Free;
@@ -317,6 +375,14 @@ begin
   else
     AddLine('Installed version:  (not recorded)', False);
   AddLine('This Setup:  version ' + NewVer, True);
+  Extra := '';
+  if MovedVoices <> '' then
+    Extra := MovedVoices + ' campaign voices in game_files are moved to the Voices folder. ';
+  if (ChangedFiles > 0) and (Trim(SrcEdit.Text) <> '') then
+    Extra := Extra + Format('%d changed game file(s) are put back from your disc.', [ChangedFiles])
+  else if ChangedFiles > 0 then
+    Extra := Extra + Format('%d changed game file(s) stay as they are (Back: put them back from your disc).', [ChangedFiles]);
+  if Extra <> '' then AddLine(Extra, False);
   UpdY := UpdY + ScaleY(10);
   if VerRel = 0 then
   begin
@@ -434,8 +500,10 @@ begin
           N := Lowercase(F.Name);
           if (F.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
             if ((Pos('map pack', N) > 0) or (Pos('mappack', N) > 0)) = MapPack then begin
-              Result := AddBackslash(Dir) + F.Name;
-              exit;
+              { another region's disc (the campaign's voices in Spanish or German) only when it is the only one }
+              if (Result = '') or ((Pos('(spain)', Lowercase(Result)) > 0) or (Pos('(germany)', Lowercase(Result)) > 0)) then
+                Result := AddBackslash(Dir) + F.Name;
+              if (Pos('(spain)', N) = 0) and (Pos('(germany)', N) = 0) then exit;
             end;
         until not FindNext(F);
       finally
@@ -460,7 +528,7 @@ begin
   UpdatePage := CreateCustomPage(wpSelectDir, 'Halo 2 Recomp is already installed', 'The folder you chose already has the game.');
   SrcPage := CreateCustomPage(wpSelectDir, 'Your copy of the game',
     'Select your Halo 2 disc. Setup copies the game files from it, brings them to title update 1.5 and checks each one.');
-  L := MakeLabel(SrcPage, 'Halo 2 disc (USA, Europe): a disc image (.iso, .xiso) or a folder containing default.xbe:', 0);
+  L := MakeLabel(SrcPage, 'Halo 2 disc (USA, Europe; Spain; Germany): an image (.iso, .xiso) or a folder containing default.xbe:', 0);
   SrcEdit := TNewEdit.Create(SrcPage);
   SrcEdit.Parent := SrcPage.Surface;
   SrcEdit.Left := 0; SrcEdit.Top := L.Top + L.Height + ScaleY(4);
@@ -549,6 +617,12 @@ end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
+  if UpdateMode and (CurPageID = SrcPage.ID) then
+  begin
+    WizardForm.PageNameLabel.Caption := 'Some game files were changed';
+    WizardForm.PageDescriptionLabel.Caption := Format('%d file(s) in game_files are missing or not the disc''s own: ', [ChangedFiles]) + ChangedList +
+      '. Select your disc to put them back, or leave this empty to keep them.';
+  end;
   if UpdateMode and (CurPageID = UpdatePage.ID) then
   begin
     FillUpdatePage;
@@ -602,6 +676,10 @@ begin
     end;
     S := S + NewLine + Space + WizardDirValue + NewLine + NewLine +
          'Only the program files are replaced. Your game files, saves, settings and console identity are kept.';
+    if MovedVoices <> '' then
+      S := S + NewLine + NewLine + 'Campaign voices to move to the Voices folder: ' + MovedVoices;
+    if (ChangedFiles > 0) and (Trim(SrcEdit.Text) <> '') then
+      S := S + NewLine + NewLine + 'Changed game files to put back from:' + NewLine + Space + Trim(SrcEdit.Text);
     if MemoTasksInfo <> '' then S := S + NewLine + NewLine + MemoTasksInfo;
     if WantMapPack then S := S + NewLine + NewLine + MapPackMemo(Space, NewLine);
     if WantVista then S := S + NewLine + NewLine + 'Halo 2 Vista maps from:' + NewLine + Space + Trim(VistaEdit.Text);
@@ -630,7 +708,7 @@ end;
 { No disc is needed when the game files are already in the chosen folder, and no Map Pack disc when its maps are. }
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := ((PageID = SrcPage.ID) and GameFilesPresent(WizardDirValue)) or
+  Result := ((PageID = SrcPage.ID) and GameFilesPresent(WizardDirValue) and (ChangedFiles = 0)) or
             ((PageID = UpdatePage.ID) and not GameFilesPresent(WizardDirValue)) or
             ((PageID = MapPage.ID) and MapPacksPresent(RemoveBackslashUnlessRoot(WizardDirValue))) or
             ((PageID = VistaPage.ID) and VistaMapsPresent(RemoveBackslashUnlessRoot(WizardDirValue)));
@@ -662,7 +740,10 @@ begin
     begin
       OldVer := InstalledVersion(OldDir);
       if OldVer <> '' then VerRel := CompareVer(OldVer, NewVer) else VerRel := -1;
-    end;
+      CheckGameFiles('--check', OldDir);
+      if (ChangedFiles > 0) and (ExpandConstant('{param:SOURCE|}') = '') then SrcEdit.Text := '';   { asked, never assumed }
+    end else
+      ChangedFiles := 0;
   end;
   if UpdateMode and (VerRel = 0) and (CurPageID = UpdatePage.ID) and (QuitRadio <> nil) and QuitRadio.Checked then
   begin
@@ -685,7 +766,9 @@ begin
     Result := False;
     Exit;
   end;
-  if CurPageID = SrcPage.ID then
+  if (CurPageID = SrcPage.ID) and UpdateMode and (Trim(SrcEdit.Text) = '') then
+    { changed files are kept as they are: a mod may be meant to be there }
+  else if CurPageID = SrcPage.ID then
   begin
     if (Trim(SrcEdit.Text) = '') or not (FileExists(Trim(SrcEdit.Text)) or DirExists(Trim(SrcEdit.Text))) then
     begin
@@ -769,8 +852,14 @@ begin
   end;
 #endif
   if CurStep = ssInstall then
+  begin
     UpdateOnly := GameFilesPresent(ExpandConstant('{app}'));
-  if (CurStep = ssPostInstall) and not UpdateOnly then
+    RestoreFiles := UpdateOnly and (ChangedFiles > 0) and (Trim(SrcEdit.Text) <> '');
+    { the changed files' own disc is about to be copied: any voice files in the way are kept as a voice pack }
+    if RestoreFiles then CheckGameFiles('--tidy-all', ExpandConstant('{app}'))
+    else if UpdateOnly then CheckGameFiles('--tidy', ExpandConstant('{app}'));
+  end;
+  if (CurStep = ssPostInstall) and (RestoreFiles or not UpdateOnly) then
   begin
     WizardForm.StatusLabel.Caption := 'Copying and checking the game files from your disc (about 4.7 GB, a few minutes)...';
     WizardForm.FilenameLabel.Caption := '';
@@ -785,7 +874,7 @@ begin
       case Code of
         2: Msg := 'The disc image or folder could not be found.';
         3: Msg := 'That file is not an Xbox disc image.';
-        4: Msg := 'That is not the supported Halo 2 disc (USA, Europe).';
+        4: Msg := 'That is not a supported Halo 2 disc (USA, Europe; Spain; Germany).';
         5: Msg := 'Some game files are missing or damaged. The dump may be incomplete.';
         6: Msg := 'The game files could not be written to the install folder.';
         7: Msg := 'Title update 1.5 could not be made from your disc''s files. Your disc image may be damaged.';
@@ -794,6 +883,10 @@ begin
       end;
       ImportError := Msg;
       if LastError <> '' then Log('importer: ' + LastError);
+      if RestoreFiles then
+        MsgBox(Msg + #13#10#13#10 + 'Halo 2 Recomp was updated, but the changed game files were not all put back. ' +
+          'Run Setup again and select a correct disc image or folder.', mbError, MB_OK)
+      else
       MsgBox(Msg + #13#10#13#10 + 'Halo 2 Recomp was installed but cannot start yet. ' +
         'Run Setup again with the same folder and select a correct disc image or folder.', mbError, MB_OK);
     end;

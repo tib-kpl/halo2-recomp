@@ -4,6 +4,7 @@
 #include <stdlib.h>
 
 #include "h2_lang.h"
+#include "h2_voices.h"
 #include "settings.h"
 #include "settings_ui.h"
 #define SU_TABLE_DEFINE
@@ -23,6 +24,18 @@ const char *su_text(int id, int ix)
     if (ix < 0) ix = 0;
     if (ix >= r->n) ix = r->n - 1;
     return r->txt ? r->txt[ix] : h2_lang_name[ix];
+}
+
+const char *su_help(int id, int ix, const char *root)
+{
+    static int have, last = -1;
+    static DWORD at;
+    DWORD now = GetTickCount();
+    if (id != SU_LANGUAGE || ix < 0) return su_rows[id].help;
+    if (ix != last || now - at > 2000) { last = ix; at = now; have = h2_voices_installed(root, ix, NULL, 0); }
+    if (!ix && have) return su_rows[id].help;       /* English is the game's own */
+    return have ? "The game's text, the campaign's voices and these menus: you have this language's voice pack. The menus change at once, the game at its next start."
+                : "The game's text and these menus. The campaign's voices stay as on your disc: a voice pack for this language can be added in Config.exe (GAMEPLAY).";
 }
 
 int su_step(int id, int ix, int dir)
@@ -49,7 +62,7 @@ void su_load_ini(const char *path, int ix[SU_COUNT], int defaults)
     for (i = 0; i < SU_COUNT; i++) {
         const SuRow *r = &su_rows[i];
         if (!r->val) {                       /* the language: kept by RESET DEFAULTS (it is the player's) */
-            if (!defaults) ix[i] = h2_lang_load(path);
+            if (!defaults) ix[i] = h2_lang_load(path, h2_voices_default_ini(path));
             continue;
         }
         ix[i] = defaults || !path || !path[0] ? r->def
@@ -99,6 +112,10 @@ static int *field(struct Halo2Settings *s, int id)
     case SU_CROUCH_TOGGLE: return &s->crouch_toggle;
     case SU_ZOOM_HOLD: return &s->zoom_hold;
     case SU_VIBRATION: return &s->vibration;
+    case SU_GYRO_AIM: return &s->gyro_aim;
+    case SU_GYRO_SENS: return &s->gyro_sens;
+    case SU_GYRO_INVERT_X: return &s->gyro_invert_x;
+    case SU_GYRO_INVERT_Y: return &s->gyro_invert_y;
     case SU_SPEAKERS: return &s->speakers;
     case SU_REVERB: return &s->reverb;
     case SU_VOL_MASTER: return &s->vol_master;

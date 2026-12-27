@@ -52,10 +52,14 @@
  * xbox_memory_layout.h and must match the definitions there -- a plain extern
  * here binds to the TLS template rather than the calling thread's copy, which
  * reads as every register being zero. */
+#ifndef RECOMP_REGS_STRUCT
 extern RECOMP_TLS uint32_t g_eax, g_ecx, g_edx, g_esp;
 extern RECOMP_TLS uint32_t g_ebx, g_esi, g_edi;
+#endif
 extern uint32_t g_xbox_code_lo, g_xbox_code_hi;
+#ifndef RECOMP_REGS_STRUCT
 extern RECOMP_TLS uint32_t g_seh_ebp;
+#endif
 extern ptrdiff_t g_xbox_mem_offset;
 
 /* Dispatch table lookup (for function pointer args) */
@@ -3342,6 +3346,7 @@ static volatile LONG g_vbl_tick_busy;
 /* When the vblank-ack thread last saw the PCRTC bit acked or down: the low
  * 32 bits of kernel_clock_ms(), compared by unsigned difference. */
 static volatile LONG g_vbl_ack_seen_ms;
+static volatile LONG g_vbl_ack_direct;      /* the DPC took its ack itself (xbox_VblankAckNow) */
 
 static DWORD WINAPI kernel_vblank_ack_thread(LPVOID unused)
 {
@@ -3363,7 +3368,7 @@ static DWORD WINAPI kernel_vblank_ack_thread(LPVOID unused)
             InterlockedIncrement(&g_vbl_ack_late);
             if (late_ms > g_vbl_ack_late_max)
                 InterlockedExchange(&g_vbl_ack_late_max, late_ms);
-        } else if (r != XBOX_VBL_ACK_ON_TIME) {
+        } else if (r != XBOX_VBL_ACK_ON_TIME && !InterlockedExchange(&g_vbl_ack_direct, 0)) {
             InterlockedIncrement(&g_vbl_ack_giveups);
         }
     }
@@ -3371,6 +3376,28 @@ static DWORD WINAPI kernel_vblank_ack_thread(LPVOID unused)
 }
 
 static volatile LONG g_vbl_ack_owned;
+
+/* The ack taken by the DPC itself, called between its write to PCRTC_INTR_0 and its loop on PMC_INTR_0 (a title's
+ * hand hook). The watch above needs a thread woken for it: on a phone with its slow cores asleep the DPC spun for
+ * 3 ms of every vblank, a sixth of all the processor time the game used (Retroid Pocket 6, 2026-12-26). While a
+ * vblank is being raised (tick_busy) nothing is taken here and the loop goes on as before, for the same reason as in
+ * xbox_VblankAckWait. RECOMP_VBLANK_ACK_NOW=0 leaves every ack to the watch. */
+void xbox_VblankAckNow(void)
+{
+    static int on = -1;
+    volatile uint32_t *pcrtc = &BRIDGE_MEM32(XBOX_NV2A_REG_BASE + NV2A_PCRTC_INTR_0);
+    volatile uint32_t *pmc = &BRIDGE_MEM32(XBOX_NV2A_REG_BASE + NV2A_PMC_INTR_0);
+    if (on < 0) {
+        const char *e = getenv("RECOMP_VBLANK_ACK_NOW");
+        on = !(e && e[0] == '0');
+    }
+    if (!on || !g_vbl_ack_owned || g_vbl_tick_busy || !(*pcrtc & NV2A_PCRTC_INTR_VBLANK))
+        return;
+    InterlockedExchange(&g_vbl_ack_direct, 1);
+    InterlockedExchange(&g_vbl_ack_seen_ms, (LONG)(uint32_t)kernel_clock_ms());
+    InterlockedAnd((volatile LONG *)pcrtc, (LONG)~NV2A_PCRTC_INTR_VBLANK);
+    InterlockedAnd((volatile LONG *)pmc, (LONG)~NV2A_PMC_INTR_PCRTC);
+}
 
 /* The nv2a-ack thread's backstop. While the vblank-ack thread runs it owns
  * the two vblank bits, and nv2a-ack leaves them, unless no ack has come for

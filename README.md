@@ -23,14 +23,14 @@ Linux (including the Steam Deck) and Android, built on the xboxrecomp toolkit. T
 code is lifted to C, and a reimplemented Xbox kernel, NV2A GPU (Direct3D 11 on Windows, Vulkan
 on Linux and Android), APU and USB stack run it.
 
-**Version 1.2.5** is out, from
+**Version 1.2.6** is out, from
 [Releases](https://github.com/dalves408/halo2-recomp/releases/latest):
 
 | Platform | Download |
 | --- | --- |
-| Windows | `Halo2-Recomp-Setup-1.2.5.exe` (installer) or `Halo2-Recomp-v1.2.5-Windows-x64.zip` (unpack and play), or RecompLauncher / Decomp Buddy (badges above) |
-| Linux, Steam Deck | `Halo2-Recomp-1.2.5-x86_64.AppImage` ([below](#linux-and-steam-deck)) |
-| Android | `Halo2-Recomp-1.2.5-Android-arm64.apk` ([below](#android)) |
+| Windows | `Halo2-Recomp-Setup-1.2.6.exe` (installer) or `Halo2-Recomp-v1.2.6-Windows-x64.zip` (unpack and play), or RecompLauncher / Decomp Buddy (badges above) |
+| Linux, Steam Deck | `Halo2-Recomp-1.2.6-x86_64.AppImage` ([below](#linux-and-steam-deck)) |
+| Android | `Halo2-Recomp-1.2.6-Android-arm64.apk` ([below](#android)) |
 | Dedicated server | Windows: `h2server.exe` in the game; Linux and Raspberry Pi AppImages, Docker and Unraid ([below](#dedicated-server)) |
 
 The optional
@@ -53,8 +53,12 @@ Three ways, all from the same release. All you need is your Halo 2 disc (below).
 - **Setup:** an installer with Start menu shortcuts, described here.
 
 Download `Halo2-Recomp-Setup-<version>.exe` from the latest release and run it. All you need
-is **your Halo 2 disc** (USA, Europe): a disc image (`.iso`/`.xiso`, a full Redump image or a
+is **your Halo 2 disc** (USA, Europe; Spain; Germany): a disc image (`.iso`/`.xiso`, a full Redump image or a
 trimmed XISO) or a folder with its files.
+
+**The Spanish and German discs work too.** The campaign then speaks that disc's language: its 16 campaign files go to
+`Voices\Spanish` or `Voices\German`, and the game starts in that language. The English voices are not on those discs; to
+get them, add the USA/Europe disc under Voice packs in the settings (GAMEPLAY).
 
 **Title update 1.5 is included** (1.0.3 and newer): the disc's own `default.xbe` and
 `downloader.xbe` are patched with the included title update patch, and each result must match
@@ -91,7 +95,7 @@ difference between the disc's executables and the update's.
 
 ## Linux and Steam Deck
 
-`Halo2-Recomp-1.2.5-x86_64.AppImage` is Setup and the game in one file (64-bit Linux with
+`Halo2-Recomp-1.2.6-x86_64.AppImage` is Setup and the game in one file (64-bit Linux with
 Vulkan; from 1.2.2). Make it executable (`chmod +x`, or Properties > Permissions) and start it.
 
 - **Setup window:** it sets the game up from your Halo 2 disc image (and the Map Pack disc image,
@@ -123,7 +127,7 @@ Vulkan; from 1.2.2). Make it executable (`chmod +x`, or Properties > Permissions
 
 ## Android
 
-`Halo2-Recomp-1.2.5-Android-arm64.apk`, for 64-bit Android with Vulkan (from 1.2.2). A controller
+`Halo2-Recomp-1.2.6-Android-arm64.apk`, for 64-bit Android with Vulkan (from 1.2.2). A controller
 is recommended; on-screen touch controls are there too (a Fire button, or double tap as a setting).
 
 - **First start:** choose your Halo 2 disc image, and the Map Pack disc image if you have it (put
@@ -289,6 +293,9 @@ The offline launcher has no network; the System Link launcher's internet router 
   makes the icon) and compiles `installer\halo2.iss` with Inno Setup 6.6 or newer (found by
   itself, or `--iscc`).
 - **ZIP:** it writes the RecompLauncher ZIP (`scripts\recomplauncher_manifest.py`).
+- **Bot starter memory:** `installer\bot_starter` goes into every package. Refresh it before a
+  release with `scripts\update_bot_starter.py <bot_memory folder> ...` (or `--hub`): it takes each
+  map's most experienced copy and leaves out all names and player records.
 - **Shader starter list:** `installer\shader_keys.bin`, when present, goes into the Setup and
   the ZIP beside the game. At the first start (or the first after a release adds 20 or more)
   the game pauses behind a "PREPARING SHADERS" panel while every core builds them, then goes
@@ -401,7 +408,7 @@ copies off.
 ## System Link co-op (experimental)
 
 Two players can play the campaign together over System Link, each with their own Master Chief,
-on Windows PCs. After 1.2.5 also on Linux and Android, in any mix.
+on Windows PCs. From 1.2.6 also on Linux and Android, in any mix.
 Bungie cut network co-op from Halo 2 before release. The game still has the mode it would
 have used, a lockstep mode in which both machines run the whole game from shared button
 presses, and this project switches it on. (It was in 1.1.3 to 1.1.7, out of 1.1.8 and
@@ -433,8 +440,9 @@ every map including the Map Pack), local or over System Link.
   their own memory of the map and the scoreboard. They do not see through walls.
 - They learn as they play and keep it in `data\bot_memory` (one file per map): routes and
   where they get stuck, weapon and vehicle records, power weapon spots and respawn times,
-  where people fight and ambush. The install comes with a starter set learned over many
-  matches on 23 maps, which a map's file replaces once your bots have their own.
+  where people fight and ambush. Every version (Windows, Linux, Android and the servers) comes
+  with a starter set learned over many matches on 25 maps. When an update brings a newer one,
+  it is added once to what your own bots have learned; nothing of theirs is lost.
 - They get harder as you beat them: each bot has a skill level that rises while human players
   out-score it (faster reactions and turns, more strafing and grenades, better aim with
   precision weapons) and eases back when it is far ahead.

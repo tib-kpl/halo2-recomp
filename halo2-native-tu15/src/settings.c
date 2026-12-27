@@ -1,5 +1,6 @@
 #include "h2_layout.h"
 #include "settings.h"
+#include "h2_voices.h"
 #include "h2_lang.h"
 #include "version.h"
 
@@ -89,6 +90,9 @@ void halo2_settings_defaults(Halo2Settings *s)
     s->mouse_sens = 100;
     s->mouse_invert = 0;
     s->vibration = 1;
+    s->gyro_aim = 0;
+    s->gyro_sens = 100;
+    s->gyro_invert_x = s->gyro_invert_y = 0;
     s->crouch_toggle = 0;
     s->zoom_hold = 0;
     s->frame_rate = 0;     /* Auto */
@@ -202,6 +206,11 @@ int halo2_settings_load(Halo2Settings *s)
     s->mouse_sens = clamp_sens(cfg_get_input("mouse_sens", 100, path));
     s->mouse_invert = cfg_get_input("mouse_invert", 0, path) != 0;
     s->vibration = cfg_get_input("vibration", 1, path) != 0;
+    s->gyro_aim = cfg_get_input("gyro_aim", 0, path);
+    if (s->gyro_aim < 0 || s->gyro_aim > 2) s->gyro_aim = 0;
+    s->gyro_sens = clamp_sens(cfg_get_input("gyro_sens", 100, path));
+    s->gyro_invert_x = cfg_get_input("gyro_invert_x", 0, path) != 0;
+    s->gyro_invert_y = cfg_get_input("gyro_invert_y", 0, path) != 0;
     s->crouch_toggle = cfg_get_input("crouch_toggle", 0, path) != 0;
     s->zoom_hold = cfg_get_input("zoom_hold", 0, path) != 0;
     s->frame_rate = cfg_get("frame_rate", 0, path);
@@ -224,7 +233,7 @@ int halo2_settings_load(Halo2Settings *s)
     s->speakers = (int)GetPrivateProfileIntA("audio", "speakers", 0, path);
     if (s->speakers < 0 || s->speakers > 2) s->speakers = 0;
     s->reverb = (int)GetPrivateProfileIntA("audio", "reverb", 1, path) != 0;
-    s->language = h2_lang_load(path);
+    s->language = h2_lang_load(path, h2_voices_default_ini(path));
     return 1;
 }
 
@@ -274,6 +283,10 @@ int halo2_settings_save(const Halo2Settings *s)
     cfg_put_in("input", "mouse_sens", clamp_sens(s->mouse_sens), path);
     cfg_put_in("input", "mouse_invert", s->mouse_invert ? 1 : 0, path);
     cfg_put_in("input", "vibration", s->vibration ? 1 : 0, path);
+    cfg_put_in("input", "gyro_aim", s->gyro_aim, path);
+    cfg_put_in("input", "gyro_sens", clamp_sens(s->gyro_sens), path);
+    cfg_put_in("input", "gyro_invert_x", s->gyro_invert_x ? 1 : 0, path);
+    cfg_put_in("input", "gyro_invert_y", s->gyro_invert_y ? 1 : 0, path);
     cfg_put_in("input", "crouch_toggle", s->crouch_toggle ? 1 : 0, path);
     cfg_put_in("input", "zoom_hold", s->zoom_hold ? 1 : 0, path);
     cfg_put_in("audio", "master", clamp_vol(s->vol_master), path);
@@ -498,6 +511,7 @@ static void boot_env(const Halo2Settings *s)
 void halo2_settings_boot(void)
 {
     pending_init();
+    h2_voices_tidy();                           /* before the language's default is chosen */
     halo2_settings_load(&s_cur);
     boot_env(&s_cur);
     /* The game's language: Halo 2 reads the console's language setting at start (the toolkit answers it from
@@ -510,6 +524,7 @@ void halo2_settings_boot(void)
         h2_tr_set(s_cur.language);
         fprintf(stderr, "[SETTINGS] language %s (console language %s)\n", h2_lang_code[s_cur.language],
                 getenv("RECOMP_XC_LANGUAGE"));
+        h2_voices_boot(s_cur.language);         /* Voices\\<language>: the campaign's voices */
     }
     h2_interp_set_enabled(s_cur.smooth_motion);   /* RECOMP_HALO2_INTERP=0/1 overrides it (test builds) */
     view_settings(&s_cur);
@@ -599,6 +614,10 @@ int halo2_settings_apply(const Halo2Settings *s, int save)
     t.mouse_sens = clamp_sens(t.mouse_sens);
     t.mouse_invert = t.mouse_invert ? 1 : 0;
     t.vibration = t.vibration ? 1 : 0;
+    if (t.gyro_aim < 0 || t.gyro_aim > 2) t.gyro_aim = 0;
+    t.gyro_sens = clamp_sens(t.gyro_sens);
+    t.gyro_invert_x = t.gyro_invert_x ? 1 : 0;
+    t.gyro_invert_y = t.gyro_invert_y ? 1 : 0;
     t.crouch_toggle = t.crouch_toggle ? 1 : 0;
     t.zoom_hold = t.zoom_hold ? 1 : 0;
     if (t.frame_rate < 0 || t.frame_rate > 2) t.frame_rate = 0;

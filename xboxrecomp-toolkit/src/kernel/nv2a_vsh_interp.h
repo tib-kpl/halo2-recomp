@@ -42,6 +42,9 @@ void nv2a_vsh_program_word(uint32_t word);            /* _PROGRAM(i)        */
 void nv2a_vsh_set_start_slot(uint32_t slot);          /* _PROGRAM_START     */
 void nv2a_vsh_set_constant_load(uint32_t index);      /* _CONSTANT_LOAD     */
 void nv2a_vsh_constant_word(uint32_t word);           /* _CONSTANT(i)       */
+/* n words of either at once (the run stays inside its method range). */
+void nv2a_vsh_constant_words(const uint32_t *words, uint32_t n);
+void nv2a_vsh_program_words(const uint32_t *words, uint32_t n);
 void nv2a_vsh_set_cxt_write(uint32_t enable);         /* _CXT_WRITE_EN      */
 
 /* Run the program from the start slot on one vertex. Inputs are the ten
@@ -65,6 +68,8 @@ const uint32_t (*nv2a_vsh_program(uint32_t *count))[4];
 /* Bumped by every write to c[0..191]: equal values mean the constant file
  * did not change in between. */
 uint32_t nv2a_vsh_constants_gen(void);
+/* changes whenever a program word or the start slot does */
+uint32_t nv2a_vsh_program_revision(void);
 /* _CXT_WRITE_EN: programs may write their own constants. */
 uint32_t nv2a_vsh_cxt_write_enabled(void);
 

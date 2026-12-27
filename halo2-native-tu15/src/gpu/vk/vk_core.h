@@ -112,6 +112,7 @@ typedef struct VkrReadback {
     VkDeviceSize size;
     uint32_t pitch, w, h;
     uint64_t serial;            /* the batch that copies into it */
+    int by_hand;                /* cached memory that is not coherent: vkr_readback_map invalidates it */
 } VkrReadback;
 int  vkr_readback_alloc(VkrReadback *rb, VkDeviceSize size);
 void vkr_readback_free(VkrReadback *rb);
@@ -157,6 +158,7 @@ enum { VKR_T_PIPE_SYNC, VKR_T_PIPE_WAIT, VKR_T_MODULE, VKR_T_CACHE, VKR_T_COMPIL
        VKR_T_GPUWAIT, VKR_T_SUBMIT, VKR_T_PRESENT, VKR_T_COUNT };
 double vkr_t0(void);
 int vkr_has_ext(const char *name);          /* a device extension the driver offers */
+unsigned vkr_pipes_behind(void);            /* draws left out for a pipeline not built yet, since the start */
 double vkr_gpu_ms(void);                    /* the GPU time of a recent frame, ms (0: not measured) */
 void vkr_t1(int what, double t0);
 
@@ -210,6 +212,7 @@ int vkr_ab_off(void);
  * w-buffer's 1 / w, which the rasterizer interpolates by itself, so w-buffered draws need no shader depth write and
  * the GPU's early depth test works. Nearer is larger: the compares are flipped where the pipelines are made. */
 int vkr_rz(void);
+int vkr_rz_query_ps(void);          /* draws made while pixels are counted write their depth in the pixel shader */
 int vkr_ab_rz_ps(void);             /* VKR_AB_RZ=1 (test): this window writes reversed depth in the pixel shader */
 #define VKR_RZC 0.0009765625f
 #define VKR_RZC_S "0.0009765625"

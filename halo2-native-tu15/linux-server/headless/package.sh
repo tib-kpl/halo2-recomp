@@ -12,19 +12,20 @@ SRC=$(cd "$HERE/../.." && pwd)                 # halo2-native-tu15
 NAME=h2server-linux-$ARCH
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 D=$T/$NAME
-mkdir -p "$D/patches" "$D/webui" "$D/profile-template" "$D/service"
+mkdir -p "$D/patches" "$D/webui" "$D/profile-template" "$D/service" "$D/bot_starter"
 for f in h2server halo2_import halo2_mappack halo2_vista lcd-hub; do
     cp "$BUILD/$f" "$D/"
     llvm-strip-18 "$D/$f" 2>/dev/null || llvm-strip "$D/$f" 2>/dev/null || strip "$D/$f" 2>/dev/null || true
 done
 cp "$SRC"/installer/patches/*.tu15.h2p "$D/patches/"
+cp "$SRC"/installer/bot_starter/*.txt "$D/bot_starter/"        # what the bots start with (src/h2_bot.c)
 cp "$SRC/src/webui/index.html" "$D/webui/"
 cp "$SRC/linux-server/docker/profile-template/profile" "$D/profile-template/"
 for f in "$SRC"/linux-server/service/*; do case "$f" in *.before*|*.bak*) ;; *) cp "$f" "$D/service/" ;; esac; done   # not the backups
 cp "$SRC/linux-server/lcdserverhub/install/lcd-hub-install.sh" "$D/service/"   # the LCD hub's installer (lcdserverhub repo)
 # Setup (the same window as the Linux AppImages', in its service mode) and its art and disc lists
 cp "$SRC/linux-game/appimage/setup.py" "$SRC/linux-game/appimage/side.png" "$SRC/installer/manifest.h" \
-   "$SRC/installer/mappack_manifest.h" "$D/service/"
+   "$SRC/installer/mappack_manifest.h" "$SRC/installer/regions.h" "$D/service/"
 sed -n 's/^#define H2N_VERSION "\(.*\)"/\1/p' "$SRC/src/version.h" > "$D/service/version"
 cp "$HERE/setup" "$D/setup"
 sed -i 's/\r$//' "$D/setup" "$D/service/setup.py"

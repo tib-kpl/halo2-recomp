@@ -102,11 +102,13 @@ set(H2_GAME_SOURCES
     ${H2_ROOT}/src/h2_interp.c
     ${H2_ROOT}/src/h2_account.c
     ${H2_ROOT}/src/h2_content.c
+    ${H2_ROOT}/src/h2_maps.c
     ${H2_ROOT}/src/h2_release.c
     ${H2_ROOT}/src/h2_buttons.c
     ${H2_ROOT}/src/h2_button_layout.c
     ${H2_ROOT}/src/h2_draw_distance.c
     ${H2_ROOT}/src/h2_lang.c
+    ${H2_ROOT}/src/h2_voices.c
     ${H2_ROOT}/src/h2_audio.c
     ${H2_ROOT}/src/gpu/vsh_hlsl.c
     ${H2_ROOT}/src/gpu/rc_hlsl.c
@@ -123,6 +125,7 @@ set(H2_GAME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/texture_job_linux.c
     ${CMAKE_CURRENT_SOURCE_DIR}/update_linux.c
     ${CMAKE_CURRENT_SOURCE_DIR}/linux_mouse.c
+    ${H2_ROOT}/src/h2_gyro.c
     ${H2_ROOT}/src/keybinds.c
     ${H2_ROOT}/src/h2_keys.c
     ${CMAKE_CURRENT_SOURCE_DIR}/game_stubs.c
@@ -152,7 +155,7 @@ endif()
 
 # the disc importers (as linux-server): the game sets itself up from the player's disc images (disc_setup.c)
 add_executable(h2_console_link console_link.c)   # real Xbox consoles on the LAN (nvnet_link.c starts it)
-foreach(tool halo2_import halo2_mappack)
+foreach(tool halo2_import halo2_mappack halo2_voices)
     add_executable(${tool} ${H2_ROOT}/installer/${tool}.c ${H2_ROOT}/installer/posix/posix.c)
     target_include_directories(${tool} BEFORE PRIVATE ${H2_ROOT}/installer/posix ${H2_ROOT}/installer)
     target_compile_options(${tool} PRIVATE -Wno-deprecated-declarations)

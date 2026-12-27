@@ -345,7 +345,7 @@ static void capstats_frame(void)
 }
 #endif
 
-static int rtlog_on(void)
+static int rtlog_now(void)
 {
     static long start = -1;
     static const char *trig = (const char *)-1;
@@ -392,6 +392,19 @@ static int rtlog_on(void)
 #endif
     return (start && s_gen >= (uint32_t)start && s_gen < (uint32_t)start + 2) ||
            (s_probe_armed && s_gen >= s_probe_armed && s_gen < s_probe_armed + 2);
+}
+
+/* the answer only changes between frames (the capture build may be armed at any moment) */
+static inline int rtlog_on(void)
+{
+#ifdef H2_BUGCAPTURE
+    return rtlog_now();
+#else
+    static uint32_t seen;
+    static int now;
+    if (s_probe_armed || seen != s_gen || !s_gen) { now = rtlog_now(); seen = s_gen; }
+    return now;
+#endif
 }
 
 /* The draw being prepared samples this surface's snapshot (snapshot_bound_surface); cleared by its write. */
@@ -773,6 +786,20 @@ static int sync_guest_surface(Surf *s, int force)
     return 1;
 }
 
+/* A surface the GPU drew keeps the GPU's picture whatever guest memory says, so where the caller only asks "may I use
+ * it" (a target about to be drawn to, a texture that is this very surface) the compare of its bytes has no say: it was
+ * 7% of the GPU-command thread on a Unisoc T7280 (The Cairo Station). Only its identity is checked.
+ * test: RECOMP_GPU_SYNC_FULL=1, as before 2026-12-25. */
+static int sync_drawn_surface(Surf *s)
+{
+    static int full = -1;
+    if (full < 0) full = getenv("RECOMP_GPU_SYNC_FULL") != NULL;
+    if (full || !s->gpu_dirty || s->guest_check_gen == s_gen || !surf_identity_current(s))
+        return sync_guest_surface(s, 0);
+    s->guest_check_gen = s_gen;
+    return 1;
+}
+
 static uint32_t guest_clear_value(const Surf *s, uint32_t argb)
 {
     if (s->bpp == 2)
@@ -875,6 +902,7 @@ typedef struct {
     const uint8_t *sv_snap;         /* the snapshot those counts are about */
     uint64_t pack_hash;             /* hi-res pack key while its replacement loads */
     uint8_t pack_pending;           /* the replacement was still loading: ask again on use */
+    VkrImage *pack_tex;             /* tex, when it is the pack's (tex_pack_let_go) */
     uint64_t content_key;           /* exact content of the upload (tex_content_key), 0: none */
     size_t content_bytes;           /* its guest size, for the parked-texture budget */
     const uint8_t *vsnap;
@@ -1635,6 +1663,7 @@ static int park_take(uint64_t key, VkrImage **tex, VkImageView *srv)
 static void release_tex(Tex *e)
 {
     /* the game's own texture: orig_* when a hi-res or sharp-text copy was swapped in */
+    e->pack_tex = NULL;
     if (e->content_key && (e->orig_tex ? e->orig_srv != NULL : e->srv != NULL) &&
         park_put(e->content_key, e->orig_tex ? e->orig_tex : e->tex,
                  e->orig_tex ? e->orig_srv : e->srv, e->content_bytes)) {
@@ -2134,10 +2163,13 @@ static int surf_order_enabled(void)
 
 /* NV2A cannot render into palettized or compressed formats. A gpu_dirty
  * surface overlapping one of these is a stale color-buffer record over
- * reused texture-cache memory (character skins, first-person arms). */
+ * reused texture-cache memory (character skins, first-person arms).
+ * G8B8 (0x28, 0x17) is here too: Halo 2 uses it for the water's ripple maps alone. Rejected, 4 of the 15
+ * read as zero, and the lake flickered on The Great Journey (GitHub issue #64). */
 static int texture_is_non_rt_format(uint32_t color)
 {
-    return color == 0x0B || color == 0x0C || color == 0x0E || color == 0x0F;
+    return color == 0x0B || color == 0x0C || color == 0x0E || color == 0x0F ||
+           color == 0x28 || color == 0x17;
 }
 
 static int surface_exact_color_alias(const Surf *s, const Nv2aTexture *t, int cube)
@@ -2195,19 +2227,62 @@ static int pull_small_overlap(Surf *s, uint64_t start, uint64_t end)
     }
 }
 
+/* The texture is another surface's exact twin, drawn after s: that one owns every texel, and s is an older record
+ * over reused memory. Halo 2's 320x240 glow step lies inside a 512x512 target drawn before it; pulling that one back
+ * cost 50 ms of waiting for the GPU per draw on a Mali-G57 (The Heretic's opening), for pixels nobody read.
+ * test: RECOMP_GPU_PULL_OLDER=1, as before 2026-12-25. */
+static int newer_exact_alias(const Surf *s, const Nv2aTexture *t, int cube)
+{
+    static int off = -1;
+    int i;
+    if (off < 0) off = getenv("RECOMP_GPU_PULL_OLDER") != NULL;
+    if (off || cube || !s->wserial || t->color == 0x2E || !surf_order_enabled())
+        return 0;
+    for (i = 0; i < s_nsurf; ++i) {
+        const Surf *e = &s_surf[i];
+        if (e != s && e->tex && e->gpu_dirty && !e->alias_uncertain && e->wserial > s->wserial &&
+            surface_exact_color_alias(e, t, cube) && surf_identity_current(e))
+            return 1;
+    }
+    return 0;
+}
+
+/* gpu_texture_layout, remembered: a layout is 2.5 KB of table that depends on the texture's shape alone, and a level uses
+ * a few dozen shapes thousands of times a frame. NULL: not a valid layout. Good until the next call. */
+static const GpuTextureLayout *tex_layout_of(const Nv2aTexture *t, int faces, int mips)
+{
+    static struct { uint32_t k[6]; int ok; GpuTextureLayout l; } memo[128];
+    uint32_t k[6] = { t->color | 0x80000000u, t->width | t->height << 16, t->pitch, t->levels, (uint32_t)faces, (uint32_t)(mips != 0) };
+    uint32_t h = (k[0] * 31u ^ k[1] * 0x9E3779B1u ^ k[2] * 0x85EBCA77u ^ k[3] * 0xC2B2AE3Du ^ k[4] * 97u ^ k[5]);
+    h = (h ^ h >> 15 ^ h >> 7) & 127u;
+    if (memcmp(memo[h].k, k, sizeof k)) {
+        memcpy(memo[h].k, k, sizeof k);
+        memo[h].ok = gpu_texture_layout(t, faces, mips, &memo[h].l);
+    }
+    return memo[h].ok ? &memo[h].l : NULL;
+}
+
 static int color_texture_alias(const Nv2aTexture *t, int cube,
                                const GpuTextureLayout *layout,
                                VkImageView *view)
 {
+    /* Textures that touch no surface at all (nearly all of them): true until a surface comes, goes or moves. Asked for
+     * every texture of every draw, the walk over all surfaces was 5% of the drawing thread. */
+    static struct { uint64_t span, mapped; uint32_t va, rev; } clear_of[512];
+    const uint32_t slot = (t->offset >> 7 ^ t->offset >> 16) & 511u;
     uint64_t start = t->offset, end = start + layout->span, phys = 0;
-    int physical = physical_range(start, layout->span, &phys);
-    int i, overlaps = 0, dirty_overlap = 0;
+    int physical;
+    int i, touched = 0, overlaps = 0, dirty_overlap = 0;
     Surf *exact = NULL;
     static unsigned rejected;
     int why = 0, bad = -1, other_bad = -1, sync_bad = -1;
     uint64_t newest_other = 0, newest_sync = 0;
 
     *view = NULL;
+    if (clear_of[slot].rev == s_surf_rev && clear_of[slot].va == t->offset && clear_of[slot].span == layout->span &&
+        clear_of[slot].mapped == xbox_GetMappedSize())
+        return 0;
+    physical = physical_range(start, layout->span, &phys);
     for (i = 0; i < s_nsurf; ++i) {
         Surf *s = &s_surf[i];
         uint64_t span, surface_end, surface_phys = 0;
@@ -2226,6 +2301,7 @@ static int color_texture_alias(const Nv2aTexture *t, int cube,
                        surface_phys < phys + layout->span);
         if (!overlap)
             continue;
+        touched = 1;
         if (!surf_identity_current(s)) {
             uint32_t remaining;
             if (s->identity.layout == xbox_MemoryLayoutGeneration() &&
@@ -2241,7 +2317,7 @@ static int color_texture_alias(const Nv2aTexture *t, int cube,
             exact = s;
         else
             s_st.overlap_rtt++;
-        sync = sync_guest_surface(s, !surf_fast_enabled());
+        sync = exact == s && surf_fast_enabled() ? sync_drawn_surface(s) : sync_guest_surface(s, !surf_fast_enabled());
         if (sync != 1) {
             /* Exact color-buffer alias: sync 2 keeps the GPU frame after a
              * guest race; sync 0 cannot read guest. Sample the GPU view
@@ -2265,6 +2341,9 @@ static int color_texture_alias(const Nv2aTexture *t, int cube,
                  * frame (alias:sync_failed, stage read as 0). */
                 if (s->wserial > newest_sync) { newest_sync = s->wserial; sync_bad = i; }
                 continue;
+            } else if (exact != s && s->gpu_dirty && newer_exact_alias(s, t, cube)) {
+                if (s->wserial > newest_other) { newest_other = s->wserial; other_bad = i; }
+                continue;
             } else if (exact != s && pull_small_overlap(s, start, end)) {
                 continue;
             } else {
@@ -2275,6 +2354,10 @@ static int color_texture_alias(const Nv2aTexture *t, int cube,
          * memory is stale texture-cache reuse, not a live color target. */
         if (exact != s && s->gpu_dirty && texture_is_non_rt_format(t->color)) {
             retire_stale_non_rt_overlap(s);
+            continue;
+        }
+        if (exact != s && s->gpu_dirty && newer_exact_alias(s, t, cube)) {
+            if (s->wserial > newest_other) { newest_other = s->wserial; other_bad = i; }
             continue;
         }
         if (exact != s && s->gpu_dirty && pull_small_overlap(s, start, end))
@@ -2289,6 +2372,13 @@ static int color_texture_alias(const Nv2aTexture *t, int cube,
             } else
             { why = 3; bad = s_nsurf > i ? i : -1; goto reject; }
         }
+    }
+    if (!touched) {
+        clear_of[slot].va = t->offset;
+        clear_of[slot].span = layout->span;
+        clear_of[slot].mapped = xbox_GetMappedSize();
+        clear_of[slot].rev = s_surf_rev;
+        return 0;
     }
     if (newest_sync) {
         /* Depth formats keep the old verdict: a color record at a shadow
@@ -2736,11 +2826,32 @@ static void tex_pack_retry(Tex *e)
     e->orig_srv = e->srv;
     e->orig_levels = e->uploaded_levels ? e->uploaded_levels : 1;
     e->tex = ptex;
+    e->pack_tex = ptex;
     e->srv = psrv;
     e->hires = 1;
     e->lod_extra = (uint8_t)pextra;
     e->view_levels = plevels;
     s_st.tex_hires++;
+}
+
+/* The pack is over its memory limit, or was read anew (vk_tex_pack.c trim, texpack_enabled): the cached textures not
+ * drawn for `frames` go back to the game's own, and ask for the replacement again when they are drawn. */
+void tex_pack_let_go(unsigned frames)
+{
+    int i;
+    for (i = 0; i < s_ntex; i++) {
+        Tex *e = &s_tex[i];
+        if (!e->hires || !e->pack_tex || e->pack_tex != e->tex || !e->orig_tex || s_gen - e->last_use < frames)
+            continue;
+        vkr_image_release(e->tex);
+        e->tex = e->orig_tex;
+        e->srv = e->orig_srv;
+        e->orig_tex = NULL;
+        e->orig_srv = VK_NULL_HANDLE;
+        e->pack_tex = NULL;
+        e->hires = e->lod_extra = 0;
+        e->pack_pending = 1;
+    }
 }
 
 /* 1 when get_texture() returned a depth view of a GPU depth surface for a depth-format stage: the draw

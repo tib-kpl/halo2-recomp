@@ -63,12 +63,39 @@ if(H2_TLS_LD AND NOT H2_TLS_IE)
     string(APPEND CMAKE_CXX_FLAGS " -ftls-model=local-dynamic -mllvm -aarch64-elf-ldtls-generation=1")
     string(APPEND CMAKE_SHARED_LINKER_FLAGS " -Wl,-Bsymbolic")
 endif()
+# H2_REGS_STRUCT: all guest registers of a thread in one structure (recomp_regs.h): one loader call a function instead
+# of one a register. Cairo Station's opening on a Helio G99: 42.2 -> 46.3 fps (2026-12-25).
+option(H2_REGS_STRUCT "guest registers in one thread-local structure" ON)
+if(H2_REGS_STRUCT)
+    string(APPEND CMAKE_C_FLAGS " -include ${XBOXRECOMP_DIR}/include/xbox/recomp_regs.h -mllvm -tls-load-hoist")
+    string(APPEND CMAKE_CXX_FLAGS " -include ${XBOXRECOMP_DIR}/include/xbox/recomp_regs.h -mllvm -tls-load-hoist")
+endif()
 # Calls between this library's own functions bind inside it: every function is exported (default visibility), so
 # a call from one source file to another went through a PLT stub and the GOT (3-5% of each busy thread on the X55,
 # 2026-12-14). Nothing outside libmain.so replaces its functions.
 string(APPEND CMAKE_SHARED_LINKER_FLAGS " -Wl,-Bsymbolic-functions")
 # phones with 16 KB memory pages (Android 15 on); Android 17 warns at the start of an app without it
 string(APPEND CMAKE_SHARED_LINKER_FLAGS " -Wl,-z,max-page-size=16384")
+# H2_PGO: profile-guided optimization. "use" (default) compiles with android/pgo.profdata: which code runs most, recorded
+# while the game was played (Unisoc T7280, 2026-12-25: +7% fps in play). "record" builds the app that records
+# (android/pgo_record.c: data/pgo-*.profraw every 20 s; merge them with the NDK's llvm-profdata merge). "off": neither.
+# A function changed since the recording is compiled as without one; record again before a release if much has changed.
+set(H2_PGO "use" CACHE STRING "profile-guided optimization: use, record or off")
+set(H2_PGO_FILE ${CMAKE_CURRENT_SOURCE_DIR}/pgo.profdata)
+if(H2_PGO STREQUAL "record")
+    set(_pgo "-fprofile-generate")
+    string(APPEND CMAKE_SHARED_LINKER_FLAGS " -fprofile-generate")
+    string(APPEND CMAKE_EXE_LINKER_FLAGS " -fprofile-generate")
+elseif(H2_PGO STREQUAL "use" AND EXISTS ${H2_PGO_FILE})
+    set(_pgo "-fprofile-use=${H2_PGO_FILE} -Wno-profile-instr-out-of-date -Wno-profile-instr-unprofiled -Wno-backend-plugin")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${H2_PGO_FILE})
+endif()
+if(_pgo)
+    # static functions are recorded under file name + name, not the full path of the folder the recording was built in
+    set(_pgo "${_pgo} -mllvm -static-func-full-module-prefix=false")
+    string(APPEND CMAKE_C_FLAGS " ${_pgo}")
+    string(APPEND CMAKE_CXX_FLAGS " ${_pgo}")
+endif()
 add_subdirectory(${XBOXRECOMP_DIR} ${CMAKE_BINARY_DIR}/xboxrecomp)
 
 file(GLOB H2_GEN_SOURCES CONFIGURE_DEPENDS "${H2_RECOMP_DIR}/gen/*.c")
@@ -105,8 +132,10 @@ set(H2_SERVER_SOURCES
     ${H2_ROOT}/src/h2_interp.c
     ${H2_ROOT}/src/h2_account.c
     ${H2_ROOT}/src/h2_content.c
+    ${H2_ROOT}/src/h2_maps.c
     ${H2_ROOT}/src/h2_release.c
     ${H2_ROOT}/src/h2_lang.c
+    ${H2_ROOT}/src/h2_voices.c
     ${H2_SERVER}/compat/win_shim.c
     ${H2_SERVER}/server_stubs.c
     ${H2_ROOT}/src/gpu/vsh_hlsl.c
@@ -198,6 +227,7 @@ static const unsigned long long TP_BYTES[TP_PARTS] = { ${_tp_bytes}};
 ")
     set(LZMA_DIR ${H2_ROOT}/third_party/lzma)
     add_library(main SHARED ${H2_SERVER_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/app_android.c ${CMAKE_CURRENT_SOURCE_DIR}/app_menu.c ${CMAKE_CURRENT_SOURCE_DIR}/app_touch.c
+        ${H2_ROOT}/src/h2_gyro.c   # gyro aiming (issue #56)
         ${H2_COREMATH_OBJECTS}
         ${CMAKE_CURRENT_SOURCE_DIR}/app_texpack.c
         ${H2_ROOT}/src/h2_buttons.c ${H2_ROOT}/src/h2_button_layout.c   # button prompts (issue #53)
@@ -236,14 +266,22 @@ static const unsigned long long TP_BYTES[TP_PARTS] = { ${_tp_bytes}};
     # libh2setup.so: the first-run setup (SetupActivity.java, app_setup.c) runs the PC importers in-process: the game
     # files from the player's disc image, the Map Pack's maps from its disc (installer/, on installer/posix)
     add_library(h2setup SHARED ${CMAKE_CURRENT_SOURCE_DIR}/app_setup.c ${H2_ROOT}/installer/halo2_import.c
-        ${H2_ROOT}/installer/halo2_mappack.c ${H2_ROOT}/installer/posix/posix.c)
+        ${H2_ROOT}/installer/halo2_mappack.c ${H2_ROOT}/installer/halo2_voices.c ${H2_ROOT}/installer/posix/posix.c
+        ${H2_ROOT}/installer/halo2_vista.cpp)
+    # Uplift and District must come out byte for byte as on the PC: no fused multiply-add, char signed as there
+    set_source_files_properties(${H2_ROOT}/installer/halo2_vista.cpp PROPERTIES COMPILE_DEFINITIONS "H2_VISTA_LIB=1"
+        COMPILE_OPTIONS "-std=c++17;-O2;-fexceptions;-frtti;-ffp-contract=off;-fsigned-char")
+    set_source_files_properties(${H2_ROOT}/installer/halo2_voices.c PROPERTIES COMPILE_DEFINITIONS "wmain=h2_voices_wmain")
     set_source_files_properties(${H2_ROOT}/installer/halo2_import.c PROPERTIES COMPILE_DEFINITIONS "wmain=h2_import_wmain")
     set_source_files_properties(${H2_ROOT}/installer/halo2_mappack.c PROPERTIES COMPILE_DEFINITIONS "wmain=h2_mappack_wmain")
     target_include_directories(h2setup BEFORE PRIVATE ${H2_ROOT}/installer/posix ${H2_ROOT}/installer ${H2_OPENSSL}/include)
     target_compile_definitions(h2setup PRIVATE H2_POSIX_NO_MAIN=1)
     target_compile_options(h2setup PRIVATE -Wall -Wno-unused-function -Wno-deprecated-declarations)
-    target_link_libraries(h2setup PRIVATE OpenSSL::Crypto log)
+    target_link_libraries(h2setup PRIVATE OpenSSL::Crypto log c++_static c++abi)
     target_link_options(h2setup PRIVATE -Wl,--no-undefined)
+    if(H2_PGO STREQUAL "record")
+        target_sources(main PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/pgo_record.c)
+    endif()
     # H2_CALLPROF (test, off): count getenv/memcmp/memcpy calls by caller (callprof.c), printed every 10 s
     option(H2_CALLPROF "test: count getenv/memcmp/memcpy calls by caller" OFF)
     if(H2_CALLPROF)

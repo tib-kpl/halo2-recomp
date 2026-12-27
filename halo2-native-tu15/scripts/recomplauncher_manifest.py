@@ -6,7 +6,7 @@ it (after Marvel vs. Capcom 2's recomplauncher_manifest.py).
 writes Halo2-Recomp-v<version>-Windows-x64.zip (the game, its downloader, the importer, the settings program, Insignia
 Setup, the updater, SDL3, the default key map and recomplauncher.json) and its .sha256.
 Level 3 of the RecompLauncher guide: prepare (headless halo2_import --prepare). Only the disc is asked for: halo2_import
-makes title update 1.5 from it with the patches/ in the ZIP.
+makes title update 1.5 from it with the patches built into halo2_import.exe.
 The Inno Setup installer stays the choice for players who do not use the launcher.
 """
 import argparse
@@ -21,13 +21,13 @@ DATA = '{install}/data'        # data beside the game: settings.ini, keymap.ini,
 
 LINUX_APPIMAGE = 'Halo2-Recomp-x86_64.AppImage'
 
-TU_PATCHES = ('default.xbe.tu15.h2p', 'downloader.xbe.tu15.h2p')
 
 # The files in the ZIP: name in the ZIP <- name in the build folder (or the source tree, for keymap.ini).
 PROGRAMS = {
     'halo2_recomp.exe': 'halo2_recomp.exe',
     'halo2_downloader.exe': 'halo2_downloader.exe',
     'halo2_import.exe': 'halo2_import.exe',
+    'halo2_voices.exe': 'halo2_voices.exe',     # voice packs from another region's disc (config.exe GAMEPLAY)
     'halo2_mappack.exe': 'halo2_mappack.exe',   # the Map Pack disc's maps and videos (config.exe EXTRAS)
     'halo2_texture_download.exe': 'halo2_texture_download.exe',   # the hi-res texture pack (config.exe, F1 menu)
     'halo2_vista.exe': 'halo2_vista.exe',   # the Vista disc's Uplift and District (config.exe EXTRAS)
@@ -78,7 +78,7 @@ def manifest():
         'inputs': [{
             'id': 'game',
             'role': 'game',
-            'label': 'Your Halo 2 (USA, Europe) Xbox disc image, or the folder with its files (the one that holds default.xbe).',
+            'label': 'Your Halo 2 (USA, Europe; Spain; Germany) Xbox disc image, or the folder with its files (the one that holds default.xbe).',
             'help': 'A full Redump image or a trimmed XISO. Title update 1.5 is made from it.',
             'formats': [{'type': 'file', 'extensions': ['iso', 'xiso']}, {'type': 'folder'}],
             'check': {'file': 'default.xbe', 'xdvdfs': 'default.xbe'},
@@ -145,7 +145,7 @@ def manifest():
         'exit_codes': {
             '2': 'The disc image or folder could not be found (or the game files need your disc again).',
             '3': 'That file is not an Xbox disc image.',
-            '4': 'That is not the supported Halo 2 disc (USA, Europe).',
+            '4': 'That is not a supported Halo 2 disc (USA, Europe; Spain; Germany).',
             '5': 'The disc image is damaged or incomplete.',
             '6': 'The game files could not be written to the install folder.',
             '7': "Title update 1.5 could not be made from your disc's files: the disc image may be damaged.",
@@ -182,9 +182,6 @@ def main():
         # the bots' starter memory: copied to data\bot_memory per map when a PC has none (src/h2_bot.c mem_seed)
         for path in sorted((ROOT / 'installer' / 'bot_starter').glob('*.txt')):
             package.write(path, f'bot_starter/{path.name}')
-        # title update 1.5 made from the disc when the player has none (halo2_import.c; scripts/convert_tu_patches.py)
-        for name in TU_PATCHES:
-            package.write(ROOT / 'installer' / 'patches' / name, f'patches/{name}')
         # the System Link dedicated server: halo2_recomp.exe -server (or h2server.exe in a terminal) keeps all its
         # data in server\, never in the player's data\ (src/h2_layout.h); its web page and first profile ship there
         if (args.build / 'h2server.exe').is_file():

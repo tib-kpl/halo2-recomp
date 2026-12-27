@@ -122,7 +122,12 @@ ROWS = {
         ('mouse_invert', 'Invert mouse', ONOFF, 0, '', 0),
         ('crouch_toggle', 'Crouch', [(0, 'Hold'), (1, 'Toggle')], 0, '', 0),
         ('zoom_hold', 'Zoom', [(0, 'Toggle'), (1, 'Hold')], 0, '', 0),
-        ('vibration', 'Controller vibration', ONOFF, 1, '', 0)],
+        ('vibration', 'Controller vibration', ONOFF, 1, '', 0),
+        ('gyro_aim', 'Gyro aim', [(0, 'Off'), (1, 'Always'), (2, 'While zoomed')], 0, '', 0),
+        ('gyro_sens', 'Gyro sensitivity', [(v, '%d%%' % v) for v in (25, 50, 75, 100, 125, 150, 200, 250, 300, 400,
+                                                                     500)], 100, '', 0),
+        ('gyro_invert_x', 'Invert gyro left and right', ONOFF, 0, '', 0),
+        ('gyro_invert_y', 'Invert gyro up and down', ONOFF, 0, '', 0)],
 }
 
 # ---- src/keybinds.c ----
@@ -201,6 +206,14 @@ def key_shown(name):
     if re.fullmatch(r'f\d+', low):
         return 'F' + low[1:]
     return name.upper() if len(name) == 1 else name
+
+
+# the Language row's help (src/settings_ui.c su_help): whether that language has a voice pack
+LANG_NAMES = ('English', '\u65e5\u672c\u8a9e', 'Deutsch', 'Fran\u00e7ais', 'Espa\u00f1ol', 'Italiano', '\ud55c\uad6d\uc5b4', '\u4e2d\u6587')
+VOICES_HAVE = ("The game's text, the campaign's voices and these menus: you have this language's voice pack. The menus "
+               "change at once, the game at its next start.")
+VOICES_NONE = ("The game's text and these menus. The campaign's voices stay as on your disc: a voice pack for this "
+               "language can be added below.")
 
 
 class KeyMap:
@@ -331,6 +344,9 @@ class Settings:
         self.path = Path(root) / 'settings.txt'
         self.values = {r[0]: r[3] for rows in ROWS.values() for r in rows}
         self.kept = []
+        have = S.voice_packs(root)              # a game from another region's disc starts in its language
+        if have and 0 not in have:
+            self.values['language'] = have[0]
         self.load()
 
     def load(self):
@@ -699,6 +715,14 @@ class App:
                            "Not installed. Sharper textures for the whole game: a 3.8 GB download, 6.8 GB in the game "
                            "folder. If it stops, the next run resumes the download. The game's F1 menu can do the "
                            "same.", 'textures', 'UPDATE' if older else 'DOWNLOAD AND INSTALL', self.textures)
+        if self.page == GAMEPLAY:       # the campaign's voices from another region's disc, by the Language row
+            have = S.voice_packs(self.dest)
+            if 'voices' not in self.job_note and have not in ([], [0]):
+                self.job_note['voices'] = (self.t('Installed:') + ' ' + ', '.join(LANG_NAMES[i] for i in have), True)
+            self.job_panel(box, 'Voice packs',
+                           "The campaign's voices in another language, from your own Halo 2 disc of that region (about "
+                           "3.5 GB each). The Language setting above then uses them.",
+                           'voices', 'ADD FROM DISC...', self.add_voices)
         if self.page == NETWORK:
             if self.fw is None:
                 self.fw = firewall()
@@ -713,6 +737,11 @@ class App:
         self.chamfer(48, help_top, 584, H - 84, 12, '#05142e', EDGE)
         if 0 <= i < len(rows):
             title, text, later = rows[i][1], rows[i][4], rows[i][5]
+            lang = self.settings.values['language'] % 8
+            if rows[i][0] == 'language':
+                have = lang in S.voice_packs(self.dest)
+                if lang or not have:            # English is the game's own: the row's plain help
+                    text = VOICES_HAVE if have else VOICES_NONE
         else:
             title, text, later = *PAGES[self.page], 0
         self.text(68, help_top + 26, self.t(title), 17, CYAN, True, width=496)
@@ -1179,6 +1208,40 @@ class App:
     def stop_job(self):
         if self.job:
             self.job.stop()
+
+    def add_voices(self, lang=0):
+        """A voice pack from the player's own disc of another region (halo2_voices); lang: the language of a disc it
+        does not know, chosen by the player."""
+        if not lang:
+            path = S.pick(self.root, self.t('Select your Halo 2 disc with the voices you want'), False, Path.home(),
+                          filedialog())
+            if not path:
+                return
+            self.voice_disc = path
+        argv = [str(S.BIN / 'halo2_voices'), self.voice_disc, str(self.dest)] + (['--lang', LANG[lang]] if lang else [])
+        before = set(S.voice_packs(self.dest))
+
+        def done(j):
+            if j.code == 7 and not lang:
+                self.calls.put(self.ask_voice_language)
+                return '', True
+            if j.code:
+                return j.error or 'The disc could not be read.', False
+            new = [i for i in S.voice_packs(self.dest) if i not in before]
+            if new or lang:
+                self.settings.values['language'] = new[0] if new else lang
+            return 'The voice pack is installed. SAVE to play in this language.', True
+        self.run_job('voices', argv, done)
+
+    def ask_voice_language(self):
+        """The disc is not a known one: which language does it speak?"""
+        import tkinter as tk
+        m = tk.Menu(self.root, tearoff=0)
+        m.add_command(label=self.t('This disc is not known yet. Which language does it speak?'), state='disabled')
+        m.add_separator()
+        for i in range(1, 8):
+            m.add_command(label=LANG_NAMES[i], command=lambda i=i: self.add_voices(i))
+        m.tk_popup(self.root.winfo_pointerx(), self.root.winfo_pointery())
 
     def textures(self):
         self.run_job('textures', setup_job('--textures-job', self.dest, '--parent', os.getpid()), lambda j: (
