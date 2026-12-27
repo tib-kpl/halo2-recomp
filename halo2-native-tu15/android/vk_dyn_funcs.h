@@ -92,6 +92,8 @@
     X(vkGetPipelineCacheData) \
     X(vkGetQueryPoolResults) \
     X(vkGetSwapchainImagesKHR) \
+    X(vkFlushMappedMemoryRanges) \
+    X(vkInvalidateMappedMemoryRanges) \
     X(vkMapMemory) \
     X(vkQueuePresentKHR) \
     X(vkQueueSubmit) \

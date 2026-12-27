@@ -732,7 +732,7 @@ public class MainActivity extends SDLActivity {
         restartDialog(tr("Restart Halo 2 now to use the new language?"));
     }
 
-    private void restartDialog(String message) {
+    void restartDialog(String message) {
         android.app.AlertDialog d = dialog(this)
                 .setTitle(tr("RESTART GAME"))
                 .setMessage(message)
