@@ -427,14 +427,12 @@ static int import_image(const WCHAR *source)
             compat_xbe_ok(xb, (size_t)DISC_XBE_SIZE)) {
             g_compat = 1;
             ok = 1;
-            printf("NOTE This Halo 2 disc is another revision than the one the game was made from; its files are used as they are.
-");
+            printf("NOTE This Halo 2 disc is another revision than the one the game was made from; its files are used as they are.\n");
         }
         free(xb);
     }
     if (!ok) {
-        printf("ERROR This is not a supported Halo 2 disc (USA, Europe; Spain; Germany): its default.xbe differs.
-");
+        printf("ERROR This is not a supported Halo 2 disc (USA, Europe; Spain; Germany): its default.xbe differs.\n");
         return 4;
     }
     g_total = total_bytes();
@@ -452,8 +450,7 @@ static int import_image(const WCHAR *source)
     for (i = 0; i < MANIFEST_COUNT; i++) {
         int r;
         if (MANIFEST[i].from != 0 || g_have[i]) continue;
-        if (!g_disc[i].found || (g_disc[i].size != file_size(i) && !g_compat)) { if (missing++ < 5) printf("MISSING %s
-", MANIFEST[i].path); continue; }
+        if (!g_disc[i].found || (g_disc[i].size != file_size(i) && !g_compat)) { if (missing++ < 5) printf("MISSING %s\n", MANIFEST[i].path); continue; }
         p.QuadPart = (LONGLONG)(g_base + g_disc[i].sector * SECTOR);
         SetFilePointerEx(g_img, p, NULL, FILE_BEGIN);
         r = g_disc[i].size != file_size(i) ? 0 :

@@ -473,8 +473,7 @@ public class MainActivity extends SDLActivity {
             final String n = name, er = err;
             runOnUiThread(() -> {
                 if (er != null) { android.widget.Toast.makeText(this, er, android.widget.Toast.LENGTH_LONG).show(); return; }
-                restartDialog(tr("Vulkan driver") + ": " + n + "
-" + tr("Restart Halo 2 now to use it?"));
+                restartDialog(tr("Vulkan driver") + ": " + n + "\n" + tr("Restart Halo 2 now to use it?"));
             });
         }, "vk-driver-import").start();
     }
