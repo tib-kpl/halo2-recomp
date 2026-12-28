@@ -133,7 +133,7 @@ jobs:
           fi
           out=Halo2-Recomp-${VERSION}-Android-arm64.apk
           mkdir -p dist
-          export KEYSTORE="$RUNNER_TEMP/release.p12" VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))
+          export KEYSTORE="$RUNNER_TEMP/release.p12" VERSION_CODE=$((2200 + GITHUB_RUN_NUMBER))
           bash halo2-native-tu15/android/ci/build_apk.sh "$RUNNER_TEMP/up/$out" "$RUNNER_TEMP/up-src" "$PWD/dist/$out" | tee "$RUNNER_TEMP/certs.txt"
           if grep -qi 'debug' "$RUNNER_TEMP/certs.txt"; then echo "debug signature"; exit 1; fi
           (cd dist && sha256sum "$out" > "$out.sha256" && sha256sum -c "$out.sha256")
