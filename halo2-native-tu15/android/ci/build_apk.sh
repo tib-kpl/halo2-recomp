@@ -20,7 +20,7 @@ cp -r "$HERE"/../app/res/drawable "$HERE"/../app/res/mipmap-* "$APP/res/"
 
 "$BT/aapt2" compile --dir "$APP/res" -o "$W/res.zip"
 "$BT/aapt2" link -I "$JAR" --manifest "$APP/AndroidManifest.xml" -o "$W/base.apk" --java "$W/gen" "$W/res.zip" \
-    --auto-add-overlay --version-code "$VERSION_CODE"
+    --auto-add-overlay --replace-version --version-code "$VERSION_CODE"
 javac -nowarn --release 11 -cp "$JAR" -d "$W/classes" \
     $(find "$SDL_SRC/android-project/app/src/main/java" -name '*.java') $(find "$APP/java" "$W/gen" -name '*.java')
 "$BT/d8" --release --min-api 33 --lib "$JAR" --output "$W/stage" $(find "$W/classes" -name '*.class')
