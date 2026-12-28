@@ -143,15 +143,26 @@ static const Text TEXTS[] = {
     { "vol_dialogue", "Dialogue", "Cortana, the Marines, the Covenant and the cutscenes' voices." },
     { "vol_effects", "Effects", "Weapons, explosions, vehicles, footsteps and the menus." },
     { "vol_ambient", "Ambient", "Wind, water, machinery and other background sound." },
+    { "mic_mode", "Microphone",
+      "Always on: others hear you when you speak. Push to talk: only while you hold its key, or White on a controller." },
+    { "mic_volume", "Microphone volume", "How loud the other players hear you." },
+    { "mic_auto", "Automatic microphone level", "Brings a quiet or a loud voice to the same level by itself." },
+    { "mic_noise", "Noise reduction",
+      "Keeps fans, hum and other background noise out while you are not speaking. High needs a louder voice." },
     { "language", "Language",
       "The game's text and this menu. The menu changes at once, the game's text the next time the game starts." },
 };
 /* each tab's settings, in order (names: settings.txt's); "*fullscreen" and "*gear" are the window and touch rows */
-static const char *const TAB_ROWS[TAB_COUNT][12] = {
-    { "resolution", "*fullscreen", "vsync", "widescreen", "frame_rate", "show_fps", "cutscene_fill" },
+static const char *const TAB_ROWS[TAB_COUNT][16] = {
+    { "resolution", "*fullscreen", "vsync", "widescreen", "frame_rate",
+#ifdef H2_BUGCAPTURE
+      "show_fps",       /* the capture build only (1.2.7) */
+#endif
+      "cutscene_fill" },
     { "hires_textures", "aa", "anisotropy", "smooth_motion", "motion_blur", "draw_distance" },
     { "fov", "center_crosshair", "button_prompts", "language", "public_server", "*gear" },
-    { "speakers", "reverb", "vol_master", "vol_music", "vol_dialogue", "vol_effects", "vol_ambient" },
+    { "speakers", "reverb", "vol_master", "vol_music", "vol_dialogue", "vol_effects", "vol_ambient",
+      "mic_mode", "mic_volume", "mic_auto", "mic_noise" },
     { "vibration", "mouse_aim", "mouse_sens", "mouse_invert", "crouch_toggle", "zoom_hold",
       "gyro_aim", "gyro_sens", "gyro_invert_x", "gyro_invert_y" },
 };
@@ -330,8 +341,9 @@ static void rows_build(void)
         SDL_free(t);
         if (n > 0) s_has_touch = 1;
     }
-    for (i = 0; i < 12 && TAB_ROWS[s_tab][i]; i++) {
+    for (i = 0; i < 16 && TAB_ROWS[s_tab][i]; i++) {
         const char *name = TAB_ROWS[s_tab][i];
+        if (!strncmp(name, "mic_", 4) && !kb_voice_on()) continue;
         if (!strcmp(name, "*fullscreen")) {
             if (app_linux_fullscreen(-1) >= 0) s_rows[s_nrows++].kind = R_FULLSCREEN;
         } else if (!strcmp(name, "*gear")) {
@@ -444,7 +456,8 @@ static void value_text(int r, char *out, size_t n)
     } else if (!strcmp(name, "frame_rate")) snprintf(out, n, "%d fps", v ? 60 : 30);
     else if (!strcmp(name, "fov")) snprintf(out, n, "%d\xC2\xB0", v);
     else if (!strcmp(name, "anisotropy")) { if (v < 2) snprintf(out, n, "%s", T("Off")); else snprintf(out, n, "%dx", v); }
-    else if (!strcmp(name, "draw_distance") || !strcmp(name, "mouse_sens") || !strcmp(name, "gyro_sens") || !strncmp(name, "vol_", 4))
+    else if (!strcmp(name, "draw_distance") || !strcmp(name, "mouse_sens") || !strcmp(name, "gyro_sens") || !strncmp(name, "vol_", 4)
+             || !strcmp(name, "mic_volume"))
         snprintf(out, n, "%d%%", v);
     else if (!strcmp(name, "speakers")) snprintf(out, n, "%s", T(v == 2 ? "5.1 surround" : v ? "Headphones (3D)" : "Stereo"));
     else if (!strcmp(name, "aa")) snprintf(out, n, "%s", v ? "SMAA" : T("Off"));
@@ -453,6 +466,8 @@ static void value_text(int r, char *out, size_t n)
         snprintf(out, n, "%s", v >= 0 && v <= 4 ? T(W[v]) : "?");
     }
     else if (!strcmp(name, "gyro_aim")) snprintf(out, n, "%s", T(v == 2 ? "While zoomed" : v ? "Always" : "Off"));
+    else if (!strcmp(name, "mic_mode")) snprintf(out, n, "%s", T(v == 2 ? "Push to talk" : v ? "Always on" : "Off"));
+    else if (!strcmp(name, "mic_noise")) snprintf(out, n, "%s", T(v == 3 ? "High" : v == 2 ? "Medium" : v ? "Low" : "Off"));
     else if (!strcmp(name, "crouch_toggle")) snprintf(out, n, "%s", T(v ? "Toggle" : "Hold"));
     else if (!strcmp(name, "zoom_hold")) snprintf(out, n, "%s", T(v ? "Hold" : "Toggle"));
     else if (!strcmp(name, "button_prompts")) snprintf(out, n, "%s", v >= 0 && v <= 6 ? T(PROMPT_NAMES[v]) : "?");
@@ -860,8 +875,8 @@ static void draw_menu(void)
                 put(x, y, chamfer_in(x, y, ew, ew, pw - ew, ph - ew, cut - ew / 2) ? c : C_BAND_EDGE, 255);
             }
         }
-        for (r = 0; r < 5; r++) {
-            int yy = ph / 3 + r * U(40);
+        for (r = s_scroll; r < s_scroll + vis && r < s_nrows && s_rows[r].kind < R_CLOSE; r++) {     /* one under each row, however high the rows are */
+            int yy = list_top + (r - s_scroll + 1) * row_h - U(2);
             fill(U(24), yy, pw - U(24), yy + 1, C_TRACE);
         }
     }
@@ -1005,11 +1020,13 @@ static uint64_t s_fps_t;
 
 static int fps_setting(void)
 {
+#ifdef H2_BUGCAPTURE
     int i, n = app_menu_setting_count(), v = 0;
     for (i = 0; i < n; i++) {
         const char *name = app_menu_setting(i, &v, NULL, NULL, NULL);
         if (name && !strcmp(name, "show_fps")) return v;
     }
+#endif
     return 0;
 }
 

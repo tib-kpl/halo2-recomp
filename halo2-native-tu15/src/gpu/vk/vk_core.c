@@ -2,6 +2,10 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef __ANDROID__
+#include <dlfcn.h>
+#include <sys/system_properties.h>
+#endif
 #include <string.h>
 #include <pthread.h>
 #include <time.h>
@@ -105,6 +109,16 @@ static int push_desc_unsafe(void)
 {
     return vkr.props.vendorID == 0x5143 && VK_VERSION_MAJOR(vkr.props.driverVersion) == 512 &&
            vkr.props.apiVersion >= VK_API_VERSION_1_3;
+}
+
+/* Qualcomm's own drivers before 512.400 (an Adreno 506 with 512.331 of 2018, Vulkan 1.1): a depth written by the pixel
+ * shader goes wrong tile by tile, so walls and floors are missing in blocks, and pushed descriptors
+ * give draws another draw's textures: sets from pools there. The depth comes from the vertices there
+ * (part4.c wbuf_vs). The Adreno 6xx phones tested (512.5xx and later) are right. */
+int vkr_old_adreno(void)
+{
+    return vkr.props.vendorID == 0x5143 && VK_VERSION_MAJOR(vkr.props.driverVersion) == 512 &&
+           VK_VERSION_MINOR(vkr.props.driverVersion) < 400;
 }
 
 static VkDescriptorPool dpool_new(void)
@@ -2286,6 +2300,8 @@ static uint32_t s_warm_next, s_warm_n, s_warm_done, s_warm_made; /* under s_pj_l
 static unsigned s_skipped_life;         /* vkr_pipes_behind */
 static double s_warm_t0;
 static int s_warm_ready;
+static volatile int s_warm_hold;     /* the game waits for them (vkr_pipes_warm_status). More threads than the workers
+                                      * gain little: 7 together got about one core's time from a Fire HD 8's driver */
 static char s_warm_list[1024];
 
 static uint32_t recipe_add(const Recipe *c)     /* under s_rcp_lock; 1 when new */
@@ -2429,32 +2445,38 @@ static int warm_stamp(char *path, size_t pn, char *text, size_t tn, uint32_t n)
     return 1;
 }
 
+/* one of the known pipelines is done; the last one saves the cache */
+static void warm_count(int made)
+{
+    int last;
+    pthread_mutex_lock(&s_pj_lock);
+    s_warm_made += (uint32_t)made;
+    last = ++s_warm_done == s_warm_n;
+    if (last) s_warm_hold = 0;
+    pthread_mutex_unlock(&s_pj_lock);
+    if (last) {
+        char p[1024], t[80];
+        FILE *f;
+        VKR_LOG("pipelines: %u of the %u known ones built ahead in %.1f s\n", s_warm_made, s_warm_n,
+                (now_ms() - s_warm_t0) / 1000.0);
+        pcache_write();
+        /* done for good only when most were made: with their shaders missing it costs nothing to try again */
+        if (s_warm_made * 2 > s_warm_n && warm_stamp(p, sizeof p, t, sizeof t, s_warm_n) &&
+            (f = fopen(p, "wb")) != NULL) { fputs(t, f); fclose(f); }
+    }
+}
+
 static void *pipe_worker(void *arg)
 {
     int first = arg == NULL;            /* one worker never warms the cache: it is there for the game */
     for (;;) {
         PipeJob *j;
         pthread_mutex_lock(&s_pj_lock);
-        while (!s_pj_head && (first || s_warm_next >= s_warm_n)) pthread_cond_wait(&s_pj_work, &s_pj_lock);
+        while (!s_pj_head && ((first && !s_warm_hold) || s_warm_next >= s_warm_n)) pthread_cond_wait(&s_pj_work, &s_pj_lock);
         if (!s_pj_head) {
             uint32_t ix = s_warm_next++;
-            int made, last;
             pthread_mutex_unlock(&s_pj_lock);
-            made = warm_one(ix);
-            pthread_mutex_lock(&s_pj_lock);
-            s_warm_made += (uint32_t)made;
-            last = ++s_warm_done == s_warm_n;
-            pthread_mutex_unlock(&s_pj_lock);
-            if (last) {
-                char p[1024], t[80];
-                FILE *f;
-                VKR_LOG("pipelines: %u of the %u known ones built ahead in %.1f s\n", s_warm_made, s_warm_n,
-                        (now_ms() - s_warm_t0) / 1000.0);
-                pcache_write();
-                /* done for good only when most were made: with their shaders missing it costs nothing to try again */
-                if (s_warm_made * 2 > s_warm_n && warm_stamp(p, sizeof p, t, sizeof t, s_warm_n) &&
-                    (f = fopen(p, "wb")) != NULL) { fputs(t, f); fclose(f); }
-            }
+            warm_count(warm_one(ix));
             continue;
         }
         j = s_pj_head;
@@ -3450,6 +3472,42 @@ static int create_dummies(void)
     return g.dummy_img->view && g.dummy_sampler;
 }
 
+#ifdef __ANDROID__
+/* Phones from before Android 8's split of system and vendor (and custom ROMs built for them: a Moto G5 Plus on Android
+ * 11): the system's Vulkan loader asks for vulkan.<board>.so by name alone, and the linker's search path there has
+ * /vendor/lib64 but not its hw folder, so no device is found though the driver is fine. Opened once by its full path,
+ * in the loader's own library namespace, the loader then finds it by name. Called before SDL makes the window: that is
+ * the first Vulkan call, and the loader looks once. Nothing on every other phone (ro.treble.enabled=true). */
+void vkr_android_driver(void)
+{
+    typedef void *(*loader_dlopen_t)(const char *, int, const void *);
+    static const char *const props[] = { "ro.hardware.vulkan", "ro.product.board", "ro.board.platform", "ro.arch" };
+    loader_dlopen_t open_in;
+    char v[PROP_VALUE_MAX], path[PROP_VALUE_MAX + 64];
+    unsigned i;
+
+    v[0] = 0;
+    __system_property_get("ro.treble.enabled", v);
+    if (!strcmp(v, "true")) return;
+    open_in = (loader_dlopen_t)dlsym(RTLD_DEFAULT, "__loader_dlopen");
+    if (!open_in) {
+        void *dl = dlopen("libdl.so", RTLD_NOW);
+        if (dl) open_in = (loader_dlopen_t)dlsym(dl, "__loader_dlopen");
+    }
+    if (!open_in) { VKR_LOG("old Android layout: no way to open the driver ahead\n"); return; }
+    for (i = 0; i < sizeof props / sizeof *props; i++) {
+        v[0] = 0;
+        if (__system_property_get(props[i], v) <= 0 || strchr(v, '/')) continue;
+        snprintf(path, sizeof path, "/vendor/lib64/hw/vulkan.%s.so", v);
+        if (open_in(path, RTLD_NOW | RTLD_LOCAL, (const void *)vkCreateInstance)) {
+            VKR_LOG("old Android layout: driver opened ahead (vulkan.%s.so)\n", v);
+            return;
+        }
+    }
+    VKR_LOG("old Android layout: no driver opened ahead\n");
+}
+#endif
+
 int vkr_init(void)
 {
     VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO };
@@ -3602,10 +3660,10 @@ int vkr_init(void)
         {
             const char *e = getenv("VKR_NO_PUSH_DESC");
             int forced = e && (e[0] == '0' || e[0] == '1');
-            s_no_push = !has_push || (forced ? e[0] == '1' : push_desc_unsafe());
+            s_no_push = !has_push || (forced ? e[0] == '1' : push_desc_unsafe() || vkr_old_adreno());
             if (s_no_push)
                 VKR_LOG("no push descriptors (%s): descriptor sets from pools\n",
-                        !has_push ? "not offered" : forced ? "VKR_NO_PUSH_DESC=1" : "this driver's crash");
+                        !has_push ? "not offered" : forced ? "VKR_NO_PUSH_DESC=1" : "this driver's fault");
         }
         s_rp = !has_dyn || (getenv("VKR_RENDERPASS") && getenv("VKR_RENDERPASS")[0] == '1');
         if (!s_no_push) exts[next++] = VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME;
@@ -3822,11 +3880,26 @@ static void pcache_save(int now)
 /* at quit (the app): what the last 15 s made, too */
 void vkr_pcache_save_now(void) { pcache_save(1); recipe_save(); }
 
+/* For the PREPARING SHADERS panel (part1.c halo2_shader_build_status): 1 while the first start's pipelines are made and
+ * the game waits for them. Made behind the game they take the processor from the intro (user, 2026-12-27:
+ * the game waits before any video). */
+int vkr_pipes_warm_status(int *done, int *total)
+{
+    if (!s_warm_hold) return 0;
+    *done = (int)s_warm_done;
+    *total = (int)s_warm_n;
+    return 1;
+}
+
+/* The player went on: the rest is made behind the game. */
+void vkr_pipes_warm_background(void) { s_warm_hold = 0; }
+
 /* After the shaders are built (part1.c): the known pipelines, on the worker threads. */
 void vkr_pipes_prewarm(const char *shipped)
 {
     char p[1024], t[80], had[80] = "";
     uint32_t n, mine = 0, more = 0;
+    int hold = 1;
     FILE *f;
     const char *e = getenv("VKR_PREWARM");
     if (shipped) snprintf(s_warm_list, sizeof s_warm_list, "%s", shipped);
@@ -3841,15 +3914,28 @@ void vkr_pipes_prewarm(const char *shipped)
     pthread_mutex_unlock(&s_rcp_lock);
     VKR_LOG("pipelines: %u known (%u from the shipped list)\n", mine + more, more);
     if (!n || (e && e[0] == '0')) return;
+    if (!e && vkr_old_adreno()) {   /* with 2 GB or less: this driver's thousands of pipelines made ahead filled the
+                     * phone, and Android closed the game while a map loaded (Adreno 506, 1.8 GB, 2026-12-27). They are
+                     * made when first drawn there. A Fire HD 8 with 1.8 GB (Mali) makes them ahead without trouble. */
+        long pg = sysconf(_SC_PHYS_PAGES), sz = sysconf(_SC_PAGESIZE);
+        if (pg > 0 && sz > 0 && (uint64_t)pg * (uint64_t)sz < (2200ull << 20)) {
+            VKR_LOG("pipelines: not made ahead (%u MB of memory)\n", (unsigned)((uint64_t)pg * (uint64_t)sz >> 20));
+            return;
+        }
+    }
     if (warm_stamp(p, sizeof p, t, sizeof t, n) && s_pcache_had && (f = fopen(p, "rb")) != NULL) {
         size_t k = fread(had, 1, sizeof had - 1, f);
         had[k] = 0;
         fclose(f);
         if (!strcmp(had, t)) return;            /* done on an earlier start */
+        /* the same driver and only a few new ones since: the rest comes from the cache, behind the game */
+        if (strchr(had, ' ') && strchr(t, ' ') && !strcmp(strchr(had, ' '), strchr(t, ' ')) &&
+            n - (uint32_t)strtoul(had, NULL, 10) < 200u) hold = 0;
     }
     pthread_mutex_lock(&s_pj_lock);
     s_warm_t0 = now_ms();
     s_warm_n = n;
+    s_warm_hold = hold;
     pthread_cond_broadcast(&s_pj_work);
     pthread_mutex_unlock(&s_pj_lock);
 }
@@ -3867,18 +3953,29 @@ void vkr_pipes_prewarm(const char *shipped)
  * the user, 2026-12-14: 1x looks too soft on a PC screen), and its second step lands a 1080p screen's 2.25x on 2x
  * exactly; a player size of 2x or less is never lowered. A 12 ms budget at 60 fps: measured on a Radeon HD 8600M in
  * a System Link match, 13-14 ms of GPU a frame (inside 15) still let the game itself run at only 53-59 fps.
- * Android keeps its four steps (its sizes may go below 1x) and 15 ms. */
+ * Android has four steps, old Adreno chips a fifth (its sizes may go below 1x) and 15 ms. */
 #ifdef H2_LINUX_GAME
 #define AS_NLV 7
 #define AS_FLOOR 1.999f
 #define AS_MS60 12.0
 static const float as_lv[AS_NLV] = { 1.0f, 0.8889f, 0.75f, 0.6667f, 0.5833f, 0.5f, 0.4444f };
 #else
-#define AS_NLV 4
+#define AS_NLV 5
 #define AS_FLOOR 0.5f
 #define AS_MS60 15.0
-static const float as_lv[AS_NLV] = { 1.0f, 0.875f, 0.75f, 0.6667f };
+static const float as_lv[AS_NLV] = { 1.0f, 0.875f, 0.75f, 0.6667f, 0.5f };
 #endif
+/* Android: the half-size step only on the old Adreno chips (vkr_old_adreno), which are too slow without it: an Adreno 506
+ * went from 55-62 ms of GPU a frame at 1x to 25-33 at half size (2026-12-27). Only in a
+ * map: menu text at half size is hard to read. The others stop at two thirds. */
+static int as_nlv(int map)
+{
+#ifndef H2_LINUX_GAME
+    if (!map || !vkr_old_adreno()) return AS_NLV - 1;
+#endif
+    (void)map;
+    return AS_NLV;
+}
 static int auto_scale_on(void)
 {
     static int on = -1;
@@ -3902,7 +3999,7 @@ static int as_load(float top, int lvl[2])
     int a, b, ok = 0;
     FILE *f;
     if (!as_path(p, sizeof p) || !(f = fopen(p, "r"))) return 0;
-    if (fscanf(f, "%f %d %d", &t, &a, &b) == 3 && fabsf(t - top) < 0.001f && a >= 0 && a < AS_NLV && b >= 0 && b < AS_NLV &&
+    if (fscanf(f, "%f %d %d", &t, &a, &b) == 3 && fabsf(t - top) < 0.001f && a >= 0 && a < as_nlv(0) && b >= 0 && b < as_nlv(1) &&
         (!a || top * as_lv[a] >= AS_FLOOR) && (!b || top * as_lv[b] >= AS_FLOOR)) {
         lvl[0] = a; lvl[1] = b; ok = 1;
     }
@@ -4012,13 +4109,13 @@ static void auto_scale_frame(void)
             as_save(top, cx[0].level, cx[1].level);
             return;
         }
-        if (top * lv[c->level + 1 < AS_NLV ? c->level + 1 : c->level] < 0.999f) {
+        if (top * lv[c->level + 1 < as_nlv(cur) ? c->level + 1 : c->level] < 0.999f) {
             hard += avg > budget ? 1 : hard > 0 ? -1 : 0;
             if (hard >= 10) { hard = 0; app_auto_rate_drop("the GPU needs longer than a 60th of a second at 1x"); }
             c->over = 0;
         } else hard = 0;
     }
-    if (c->over >= 2 && c->level < AS_NLV - 1 && top * lv[c->level + 1] >= AS_FLOOR) {
+    if (c->over >= 2 && c->level < as_nlv(cur) - 1 && top * lv[c->level + 1] >= AS_FLOOR) {
         c->level++;
         /* it went back up and over again soon after: wait twice as long before the next step up (up to ~4 min) */
         if (c->since_up <= 15 && c->hold < 120) c->hold *= 2;

@@ -1380,8 +1380,13 @@ int nvlink_peer_ping(const uint8_t mac[6], int *last_ms, int *avg_ms, int *loss_
 }
 
 /* Machines heard over a routed VPN lately (no broadcast of ours reaches them): sent every frame directly, unless a
- * destination already covers them (a VPN tool's peer list, the peers setting). */
-static int peer_direct(struct sockaddr_in *out, int max)
+ * destination already covers them (a VPN tool's peer list, the peers setting).
+ * And the LAN's machines a frame is for (all of them for a broadcast one, a search or its answer): Wi-Fi sends a
+ * broadcast once and never again, a frame to one machine until it is acknowledged. A server's answers by broadcast
+ * alone were lost often enough on a handheld on Wi-Fi that its game left Available Games for a second about four times
+ * a minute (2026-12-26). The broadcast still goes out, for machines not heard yet; the second copy to arrive is
+ * dropped (frame_dup), or by the game's own protocol in older versions. */
+static int peer_direct(const uint8_t *frame, struct sockaddr_in *out, int max)
 {
     DWORD now = GetTickCount();
     int i, j, n = 0;
@@ -1389,9 +1394,10 @@ static int peer_direct(struct sockaddr_in *out, int max)
     EnterCriticalSection(&s_peer_lock);
     for (i = 0; i < PEER_MAX && n < max; i++) {
         const LinkPeer *p = &s_peer[i];
+        if (!p->first || p->quiet || p->via != 'l' || !p->ip || now - p->last > PEER_QUIET_MS)
+            continue;
         /* a LAN machine is reached by our broadcasts, unless it listens on another port (a second copy on its PC) */
-        if (!p->first || p->quiet || p->via != 'l' || (p->lan && p->port == htons(s_port)) || !p->ip ||
-            now - p->last > PEER_QUIET_MS)
+        if (p->lan && p->port == htons(s_port) && !(frame[0] & 1) && memcmp(frame, p->mac, 6) != 0)
             continue;
         for (j = 0; j < s_ndest; j++)
             if (s_dest[j].sin_addr.s_addr == p->ip && s_dest[j].sin_port == p->port) break;
@@ -1967,7 +1973,7 @@ void nvlink_send(const uint8_t *frame, int len)
         sendto(s_sock, buf, 4 + len, 0, (const struct sockaddr *)&s_dest[i], sizeof s_dest[i]);
     {   /* players who found us over a routed VPN: answered directly */
         struct sockaddr_in direct[PEER_MAX];
-        int nd = peer_direct(direct, PEER_MAX);
+        int nd = peer_direct(frame, direct, PEER_MAX);
         for (i = 0; i < nd; i++)
             sendto(s_sock, buf, 4 + len, 0, (const struct sockaddr *)&direct[i], sizeof direct[i]);
     }
@@ -2109,9 +2115,11 @@ int nvlink_recv(uint8_t *frame, int max, int timeout_ms)
         return 0;
     {   int ph = peer_heard((const uint8_t *)buf + off + 6, &from, off == 0 ? 'x' : 'l', n);
         int dup = off != 0 && frame_dup((const uint8_t *)buf + off, n);   /* every frame recorded, the first copy too */
-        if (!ph || (ph == 2 && dup)) {
+        /* an address lookup (ARP) asked again within the 2 s is byte for byte the same: a real retry, let through */
+        int arp = n >= 14 && (uint8_t)buf[off + 12] == 0x08 && (uint8_t)buf[off + 13] == 0x06;
+        if (!ph || (dup && (ph == 2 || !arp))) {
             s_dup_dropped++;
-            return 0;                           /* this machine's frame again, from its other path */
+            return 0;                           /* this machine's frame again: its other path, or its direct copy */
         }
     }
     lan_seen((const uint8_t *)buf + off + 6);

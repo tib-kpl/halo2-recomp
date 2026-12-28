@@ -30,6 +30,7 @@ static long now_ms(void)
     return (long)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
 }
 
+void xbox_mic_talk(void);               /* toolkit usb_xblc.c */
 static int touch_poll(XBOX_INPUT_STATE *st)
 {
     int i, a;
@@ -37,6 +38,7 @@ static int touch_poll(XBOX_INPUT_STATE *st)
     if (!st) return 1;
     st->Gamepad.wButtons = (WORD)(s_buttons & 0xFF);
     a = s_analog;
+    if (a & 256) xbox_mic_talk();       /* the Talk button (TouchPad.java) */
     for (i = 0; i < 8; i++) st->Gamepad.bAnalogButtons[i] = (a >> i) & 1 ? 255 : 0;
     st->Gamepad.sThumbLX = (SHORT)s_lx;
     st->Gamepad.sThumbLY = (SHORT)s_ly;
@@ -65,7 +67,7 @@ int app_touch_take_look(float *dx, float *dy)
 }
 
 /* buttons: the pad's wButtons (D-pad, Start, Back, the stick clicks); analog: bit n = analog button n held (A, B,
- * X, Y, Black, White, left trigger, right trigger); lx, ly: the left stick (-32767..32767, y up); on: shown */
+ * X, Y, Black, White, left trigger, right trigger), bit 8 Talk; lx, ly: the left stick (-32767..32767, y up); on: shown */
 JNIEXPORT void JNICALL Java_org_halo2recomp_game_TouchPad_nativeTouchPad(JNIEnv *env, jclass c, jint buttons,
                                                                          jint analog, jint lx, jint ly, jboolean on)
 {

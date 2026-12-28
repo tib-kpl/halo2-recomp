@@ -140,11 +140,15 @@ static void ensure_initialized(void)
     }
 }
 
-static enum PfbWake pfb_flush_wait_once(void)
+/* the event stays set until a wait takes it: nothing to count here */
+static uint64_t pfb_ack_seen(void) { return 0; }
+
+static enum PfbWake pfb_flush_wait_once(uint64_t generation)
 {
     HANDLE handles[2];
     LARGE_INTEGER due;
     DWORD result;
+    (void)generation;
 
     if (!s_backstop_timer) {
         s_backstop_timer =
@@ -236,9 +240,16 @@ static void ensure_initialized(void)
     }
 }
 
-static enum PfbWake pfb_flush_wait_once(void)
+/* The count of acknowledgements so far. A waiter reads it before it looks at the busy bit and hands it to
+ * pfb_flush_wait_once, so an acknowledgement between the look and the wait ends the wait at once. Counted from
+ * inside the wait, it was missed and cost the 200 us backstop (GitHub issue #67). */
+static uint64_t pfb_ack_seen(void)
 {
-    uint64_t generation;
+    return __atomic_load_n(&s_ack_generation, __ATOMIC_SEQ_CST);
+}
+
+static enum PfbWake pfb_flush_wait_once(uint64_t generation)
+{
     uint64_t current_generation;
     int result;
 #if defined(__APPLE__)
@@ -251,7 +262,10 @@ static enum PfbWake pfb_flush_wait_once(void)
         fprintf(stderr, "[PFB-WAIT] cannot lock acknowledgement condition\n");
         abort();
     }
-    generation = s_ack_generation;
+    if (s_ack_generation != generation) {
+        pthread_mutex_unlock(&s_ack_lock);
+        return PFB_WAKE_EVENT;
+    }
 #if defined(__APPLE__)
     result = pthread_cond_timedwait_relative_np(&s_ack_cond, &s_ack_lock,
                                                 &deadline);
@@ -289,7 +303,7 @@ static void signal_ack(void)
         fprintf(stderr, "[PFB-WAIT] cannot lock acknowledgement condition\n");
         abort();
     }
-    s_ack_generation++;
+    __atomic_add_fetch(&s_ack_generation, 1, __ATOMIC_SEQ_CST);
     if (pthread_cond_broadcast(&s_ack_cond) != 0) {
         fprintf(stderr, "[PFB-WAIT] cannot signal acknowledgement condition\n");
         abort();
@@ -353,9 +367,12 @@ void nv2a_pfb_flush_wait(volatile uint32_t *reg,
     counter_increment(&s_waits);
     diagnostic = InterlockedCompareExchange(&s_wait_diag, 0, 0) == 1;
     started = last = seen = GetTickCount();
-    while ((uint32_t)InterlockedCompareExchange((volatile LONG *)reg, 0, 0)
-           & NV2A_PFB_FLUSH_BUSY_MASK) {
-        enum PfbWake wake = pfb_flush_wait_once();
+    for (;;) {
+        uint64_t acks = pfb_ack_seen();         /* before the look at the bit */
+        enum PfbWake wake;
+        if (!((uint32_t)InterlockedCompareExchange((volatile LONG *)reg, 0, 0) & NV2A_PFB_FLUSH_BUSY_MASK))
+            break;
+        wake = pfb_flush_wait_once(acks);
 
         if (wake == PFB_WAKE_EVENT)
             counter_increment(&s_event_wakes);
@@ -446,8 +463,12 @@ void nv2a_fence_wait(volatile uint32_t *word, uint32_t newest, uint32_t behind)
     InterlockedExchange(&s_fence_waiting, 1);
     /* A fence published between the look and the sleep costs the 200 us of the
      * wait's own timer, no more. */
-    while (newest - (uint32_t)InterlockedCompareExchange((volatile LONG *)word, 0, 0) > behind)
-        pfb_flush_wait_once();
+    for (;;) {
+        uint64_t acks = pfb_ack_seen();
+        if (newest - (uint32_t)InterlockedCompareExchange((volatile LONG *)word, 0, 0) <= behind)
+            break;
+        pfb_flush_wait_once(acks);
+    }
     InterlockedExchange(&s_fence_waiting, 0);
 }
 

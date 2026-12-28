@@ -100,6 +100,9 @@ set(H2_GAME_SOURCES
     ${H2_ROOT}/src/h2_bot_p3.c
     ${H2_ROOT}/src/h2_bot_p4.c
     ${H2_ROOT}/src/h2_interp.c
+    ${H2_ROOT}/src/h2_taps.c
+    ${H2_ROOT}/src/h2_pace.c
+    ${H2_ROOT}/src/h2_checkpoint.c
     ${H2_ROOT}/src/h2_account.c
     ${H2_ROOT}/src/h2_content.c
     ${H2_ROOT}/src/h2_maps.c
@@ -148,9 +151,22 @@ target_compile_options(halo2 PRIVATE -Wno-deprecated-declarations -Wno-int-conve
 set_target_properties(halo2 PROPERTIES LINKER_LANGUAGE CXX
     BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "$ORIGIN/lib;$ORIGIN")   # libSDL3.so.0 ships beside it
 target_link_libraries(halo2 PRIVATE xboxrecomp SDL3::SDL3 OpenSSL::Crypto ${H2_GLSLANG_LIBS} vulkan m pthread dl)
-find_program(H2_LLD ld.lld)
+get_filename_component(H2_CLANG_REAL "${CMAKE_C_COMPILER}" REALPATH)
+get_filename_component(H2_CLANG_DIR "${H2_CLANG_REAL}" DIRECTORY)
+find_program(H2_LLD NAMES ld.lld ld.lld-15 HINTS "${H2_CLANG_DIR}")   # Ubuntu keeps it beside clang, not on the path
 if(H2_LLD)      # lld also honours the Windows sources' #pragma comment(lib, ...) unless told not to
     target_link_options(halo2 PRIVATE -fuse-ld=lld -Wl,--no-dependent-libraries)
+endif()
+# Whole-program optimisation for the renderer and the toolkit, as HALO2_PERF_LTO does on Windows (GitHub issue #67).
+# The generated code stays out of it (link time).
+option(H2_LTO "ThinLTO for the Vulkan renderer and the toolkit libraries (clang + lld)" ON)
+if(H2_LTO AND H2_LLD AND CMAKE_C_COMPILER_ID MATCHES "Clang")
+    foreach(t h2_vk xbox_kernel xbox_nv2a xbox_apu xbox_dsound xbox_video xbox_usb xbox_input)
+        if(TARGET ${t})
+            target_compile_options(${t} PRIVATE -flto=thin)
+        endif()
+    endforeach()
+    target_link_options(halo2 PRIVATE -flto=thin -Wl,--thinlto-cache-dir=${CMAKE_BINARY_DIR}/thinlto)
 endif()
 
 # the disc importers (as linux-server): the game sets itself up from the player's disc images (disc_setup.c)

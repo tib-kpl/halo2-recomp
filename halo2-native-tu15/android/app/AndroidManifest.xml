@@ -2,8 +2,8 @@
 <!-- The Android app (local experiment): SDL2's SDLActivity hosting libmain.so (android/app_android.c). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.halo2recomp.game"
-    android:versionCode="126"
-    android:versionName="1.2.6"
+    android:versionCode="127"
+    android:versionName="1.2.7"
     android:installLocation="auto">
 
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
@@ -22,6 +22,9 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- voice chat: asked for when the player turns the microphone on, never before -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <application android:label="Halo 2"
         android:icon="@mipmap/ic_launcher"

@@ -455,18 +455,6 @@ vdrove E64E04D9
 vdrove E2DB0166
 vdrove E44C02D7
 vdrove E87306FE
-wrec energy_blade 0.00 0.90
-wrec shotgun 2.92 3.29
-wrec rocket_launcher 3.57 1.43
-wrec sniper_rifle 0.00 0.90
-wrec battle_rifle 3.12 5.74
-wrec covenant_carbine 0.00 0.90
-wrec brute_shot 4.18 3.24
-wrec needler 2.35 3.63
-wrec plasma_rifle 24.15 7.68
-wrec magnum 5.50 4.11
-wrec plasma_pistol 0.00 2.19
-wrec smg 88.11 65.75
 wspot battle_rifle 0.96 12.93 -3.44 19 242
 wspot battle_rifle -0.96 -12.93 -3.44 22 90
 wspot rocket_launcher 0.07 0.09 -2.57 12 28

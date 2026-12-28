@@ -106,6 +106,10 @@ void halo2_settings_defaults(Halo2Settings *s)
     s->xlinkkai = 1;           /* used only while XLink Kai runs on this PC */
     s->public_server = 1;      /* the public online servers in Available Games */
     s->motion_blur = 0;
+    s->mic_mode = 0;       /* the microphone stays closed until the player turns it on (the user, 2026-12-28) */
+    s->mic_volume = 100;
+    s->mic_auto = 1;
+    s->mic_noise = 2;
     s->vol_master = s->vol_music = s->vol_dialogue = s->vol_effects = s->vol_ambient = 100;
     s->speakers = 0;           /* stereo */
     s->reverb = 1;
@@ -124,8 +128,17 @@ extern void halo2_gpu_set_motion_blur(int on);
 extern volatile int g_h2_vibration_off;   /* overrides/xinput_device.c */
 void h2_audio_apply(const Halo2Settings *s, int at_start);   /* h2_audio.c */
 static int clamp_vol(int v) { return v < 0 ? 0 : (v > 100 ? 100 : v); }
+void xbox_mic_set(int mode, int volume, int auto_level, int noise, int echo);      /* toolkit usb_xblc.c */
+static void mic_clamp(Halo2Settings *s)
+{
+    if (s->mic_mode < 0 || s->mic_mode > 2) s->mic_mode = 0;
+    if (s->mic_volume < 25 || s->mic_volume > 300) s->mic_volume = 100;
+    s->mic_auto = s->mic_auto ? 1 : 0;
+    if (s->mic_noise < 0 || s->mic_noise > 3) s->mic_noise = 2;
+}
 static void view_settings(const Halo2Settings *s)
 {
+    xbox_mic_set(s->mic_mode, s->mic_volume, s->mic_auto, s->mic_noise, 1);
     static int s_audio_started;
     h2_audio_apply(s, !s_audio_started);      /* the first call is the start: the game's speaker setting */
     s_audio_started = 1;
@@ -230,6 +243,11 @@ int halo2_settings_load(Halo2Settings *s)
     s->vol_dialogue = clamp_vol((int)GetPrivateProfileIntA("audio", "dialogue", 100, path));
     s->vol_effects = clamp_vol((int)GetPrivateProfileIntA("audio", "effects", 100, path));
     s->vol_ambient = clamp_vol((int)GetPrivateProfileIntA("audio", "ambient", 100, path));
+    s->mic_mode = (int)GetPrivateProfileIntA("audio", "mic_mode", 0, path);
+    s->mic_volume = (int)GetPrivateProfileIntA("audio", "mic_volume", 100, path);
+    s->mic_auto = (int)GetPrivateProfileIntA("audio", "mic_auto", 1, path);
+    s->mic_noise = (int)GetPrivateProfileIntA("audio", "mic_noise", 2, path);
+    mic_clamp(s);
     s->speakers = (int)GetPrivateProfileIntA("audio", "speakers", 0, path);
     if (s->speakers < 0 || s->speakers > 2) s->speakers = 0;
     s->reverb = (int)GetPrivateProfileIntA("audio", "reverb", 1, path) != 0;
@@ -294,6 +312,10 @@ int halo2_settings_save(const Halo2Settings *s)
     cfg_put_in("audio", "dialogue", clamp_vol(s->vol_dialogue), path);
     cfg_put_in("audio", "effects", clamp_vol(s->vol_effects), path);
     cfg_put_in("audio", "ambient", clamp_vol(s->vol_ambient), path);
+    cfg_put_in("audio", "mic_mode", s->mic_mode, path);
+    cfg_put_in("audio", "mic_volume", s->mic_volume, path);
+    cfg_put_in("audio", "mic_auto", s->mic_auto, path);
+    cfg_put_in("audio", "mic_noise", s->mic_noise, path);
     cfg_put_in("audio", "speakers", s->speakers >= 0 && s->speakers <= 2 ? s->speakers : 0, path);
     cfg_put_in("audio", "reverb", s->reverb ? 1 : 0, path);
     return 1;
@@ -633,6 +655,7 @@ int halo2_settings_apply(const Halo2Settings *s, int save)
     t.vol_master = clamp_vol(t.vol_master); t.vol_music = clamp_vol(t.vol_music);
     t.vol_dialogue = clamp_vol(t.vol_dialogue); t.vol_effects = clamp_vol(t.vol_effects);
     t.vol_ambient = clamp_vol(t.vol_ambient);
+    mic_clamp(&t);
     if (t.speakers < 0 || t.speakers > 2) t.speakers = 0;
     t.reverb = t.reverb ? 1 : 0;
     pending_init();
@@ -653,6 +676,20 @@ int halo2_settings_apply(const Halo2Settings *s, int save)
         return ok;
     }
     return 1;
+}
+
+/* The microphone key (h2_keys.c): only this setting changes and is saved; the picture is not touched. */
+void halo2_settings_set_mic(int mode)
+{
+    char path[MAX_PATH];
+    pending_init();
+    EnterCriticalSection(&s_pending_lock);
+    s_cur.mic_mode = mode;
+    s_pending.mic_mode = mode;
+    LeaveCriticalSection(&s_pending_lock);
+    xbox_mic_set(s_cur.mic_mode, s_cur.mic_volume, s_cur.mic_auto, s_cur.mic_noise, 1);
+    halo2_settings_ini_path(path, sizeof path);
+    if (path[0]) cfg_put_in("audio", "mic_mode", mode, path);
 }
 
 const char *halo2_settings_last_apply(void)

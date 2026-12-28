@@ -39,9 +39,23 @@ int usb_xblc_mic_frame(uint8_t *out, int max);
 /* One frame for the earpiece, from an isochronous OUT packet. */
 void usb_xblc_speaker_frame(const uint8_t *data, int len);
 
-/* Open the host microphone. Called when the headset is plugged in; the
- * microphone is never opened otherwise. */
+/* The headset is plugged in: start the microphone's thread. The microphone
+ * itself is opened only once xbox_mic_set turns it on; until then the headset
+ * sends silence. */
 void usb_xblc_start(void);
+
+/* Set by the game: the microphone is overloaded and nothing is sent (1), or
+ * its level is right (0). Called 50 times a second on the microphone's thread. */
+extern void (*xbox_mic_loud_hook)(int loud);
+
+/* The player's choices. mode: 0 off (the microphone is closed; the start), 1
+ * always on, 2 push to talk (open, but sent only while xbox_mic_talk is being
+ * called, and 0.3 s after). volume in percent; auto_level: bring any voice to
+ * the same level; noise: the noise gate, 0 off, 1 low, 2 medium, 3 high;
+ * echo: Android, take the game's own sound out. Any time, any thread. */
+void xbox_mic_set(int mode, int volume, int auto_level, int noise, int echo);
+int  xbox_mic_mode(void);
+void xbox_mic_talk(void);
 
 /* Counters for RECOMP_USB_STATS. */
 void usb_xblc_stats(unsigned long *mic_frames, unsigned long *mic_underruns,

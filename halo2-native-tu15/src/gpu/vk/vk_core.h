@@ -42,6 +42,9 @@ typedef struct {
 extern VkrDevice vkr;
 
 int  vkr_init(void);
+#ifdef __ANDROID__
+void vkr_android_driver(void);                 /* before SDL's window: the driver of phones with the old layout */
+#endif
 void vkr_shutdown(void);
 const char *vkr_device_name(void);
 
@@ -151,6 +154,8 @@ VkrShader *vkr_shader_hlsl(const char *src, size_t len, const char *name, const 
                            char **log);
 VkrShader *vkr_shader_spirv(const VkdShaderBlob *blob);
 void vkr_shader_release(VkrShader *s);
+int vkr_pipes_warm_status(int *done, int *total);
+void vkr_pipes_warm_background(void);
 void vkr_pipes_prewarm(const char *shipped);    /* once the shaders are built: the known pipelines (vk_core.c) */
 
 /* Slow frames (VKR_STATS=1): what the render thread spent time on, printed for a frame over 45 ms. */
@@ -206,6 +211,8 @@ typedef struct {
 void vkr_set_targets(VkrImage *const *color, const VkImageView *color_views, uint32_t ncolor,
                      VkrImage *depth, VkImageView depth_view);
 void vkr_end_pass(void);
+int vkr_has_bc(void);              /* the GPU reads BC (DXT) textures as they are */
+int vkr_old_adreno(void);          /* a Qualcomm driver whose shader depth writes go wrong */
 int vkr_ab_wbuf_vs(void);          /* VKR_AB_WBUF=1 (test): this window draws w-buffer depth from the vertices */
 int vkr_ab_off(void);
 /* Reversed depth, on unless VKR_RZ=0 (or the GPU lacks D32_SFLOAT_S8_UINT). Every depth image is 32-bit float and holds VKR_RZC / (the guest depth word): the

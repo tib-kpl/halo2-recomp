@@ -1,10 +1,10 @@
 /*
  * usb_xblc.c -- an Xbox Live Communicator. See usb_xblc.h.
  *
- * Everything here runs on the OHCI controller thread (ohci.c), which is the
- * only caller, so nothing is locked. The host microphone is read by polling
- * its finished capture buffers from that same thread rather than from a
- * callback.
+ * The device runs on the OHCI controller thread (ohci.c), its only caller. The
+ * host microphone has a thread of its own (mic_thread), because opening one can
+ * take a good part of a second and the controllers must not wait for it. The two
+ * meet in the ring of captured samples, under s_ring_lock.
  */
 #include "usb_xblc.h"
 
@@ -17,6 +17,16 @@
 #  include <windows.h>
 #  include <mmsystem.h>
 #  pragma comment(lib, "winmm.lib")
+#else
+#  include "../platform/win32_compat.h"
+#  if defined(XBOXRECOMP_SDL3) && !defined(__ANDROID__)
+#    include <SDL3/SDL.h>
+#    define MIC_SDL 1                   /* the Linux game's microphone */
+#  elif defined(XBLC_SDL2)
+#    include <SDL.h>                    /* asks for the permission */
+#    include <aaudio/AAudio.h>
+#    define MIC_AAUDIO 1                /* the Android app's */
+#  endif
 #endif
 
 /* ---- descriptors ------------------------------------------------------- */
@@ -83,11 +93,15 @@ static int trace_on(void)
 #define RING_SAMPLES 8192u
 static int16_t  s_ring[RING_SAMPLES];
 static unsigned s_ring_head, s_ring_count;
+static int      s_ring_flowing;         /* 0: filling up before the next talk */
+static CRITICAL_SECTION s_ring_lock;    /* made in usb_xblc_start */
 
 static void ring_push(const int16_t *src, unsigned n)
 {
     unsigned cap = s_rate / 10u;        /* 100 ms */
     unsigned i;
+
+    EnterCriticalSection(&s_ring_lock);
 
     for (i = 0; i < n; i++) {
         s_ring[(s_ring_head + s_ring_count) % RING_SAMPLES] = src[i];
@@ -103,17 +117,29 @@ static void ring_push(const int16_t *src, unsigned n)
         s_ring_head = (s_ring_head + drop) % RING_SAMPLES;
         s_ring_count -= drop;
     }
+    LeaveCriticalSection(&s_ring_lock);
 }
 
 static unsigned ring_pop(int16_t *dst, unsigned n)
 {
     unsigned i;
-    if (n > s_ring_count)
+    EnterCriticalSection(&s_ring_lock);
+    /* Samples arrive 20 ms at a time and leave 1 ms at a time. Once it has run
+     * dry, 30 ms are let in first, or every block that comes a little late
+     * would leave a click-sized hole in the voice. */
+    if (!s_ring_flowing && s_ring_count >= s_rate * 3u / 100u)
+        s_ring_flowing = 1;
+    if (!s_ring_flowing)
+        n = 0;
+    else if (n > s_ring_count) {
         n = s_ring_count;
+        s_ring_flowing = 0;
+    }
     for (i = 0; i < n; i++)
         dst[i] = s_ring[(s_ring_head + i) % RING_SAMPLES];
     s_ring_head = (s_ring_head + n) % RING_SAMPLES;
     s_ring_count -= n;
+    LeaveCriticalSection(&s_ring_lock);
     return n;
 }
 
@@ -199,25 +225,93 @@ static void highpass_block(int16_t *pcm, unsigned n, unsigned rate)
  * instead of clicking. */
 #define GATE_WINDOW   150               /* blocks of history: 3 s at 20 ms */
 #define GATE_HOLD_MS  400u
+#define GATE_AHEAD    2                 /* blocks of look-ahead: 40 ms */
+#define GATE_BLOCK    480               /* the longest block: 20 ms at 24 kHz */
+#ifdef __ANDROID__
+#define GATE_MIN_RMS  82.0              /* -52 dBFS. A phone or tablet speaks at -45
+                                         * or louder; what its echo removal leaves
+                                         * of the game is at -55 to -63, and the
+                                         * automatic gain made speech of it. */
+#else
 #define GATE_MIN_RMS  12.0              /* about -69 dBFS: never open below.
                                          * An Xbox controller headset at full
                                          * Windows level speaks at -60 dBFS. */
+#endif
 
 static double   s_gate_ratio = -1.0;    /* amplitude ratio; 0 = off */
+static double   s_gate_stay;            /* the same while it is open */
 static double   s_gate_hist[GATE_WINDOW];
 static unsigned s_gate_n, s_gate_pos;
 static unsigned s_gate_hold_ms;
 static double   s_gate_gain;            /* gain at the end of the last block */
 static unsigned long s_gate_blocks, s_gate_open_blocks;
 static double   s_gate_floor;
+#define GATE_STAY_DB  5.0               /* once open, this much less is enough */
+
+/* What the player chose (xbox_mic_set). The microphone starts off, and is not
+ * even opened until it is wanted. */
+#define TALK_TAIL_MS 300u               /* push to talk: sent on after the key is let go, for the word's end */
+static volatile int s_mode;             /* 0 off, 1 always on, 2 push to talk */
+static volatile int s_volume = 100;     /* percent */
+static volatile int s_auto_level = 1;
+static volatile int s_noise = 2;        /* 0 off, 1 low, 2 medium, 3 high */
+static volatile int s_echo = 1;
+static volatile unsigned s_set_gen;     /* counts the changes, for the microphone's thread */
+static volatile int s_ask_again;        /* Android: turned on again, so a refused permission is asked for again */
+static volatile int s_talked;
+static volatile DWORD s_talk_at;
+
+void xbox_mic_set(int mode, int volume, int auto_level, int noise, int echo)
+{
+    static int saved = -1, test = -1;
+    if (saved < 0) {                    /* RECOMP_XBLC_MODE, tests: the mode at the start, until it is changed */
+        const char *e = getenv("RECOMP_XBLC_MODE");
+        saved = mode;
+        if (e && *e) test = atoi(e);
+    }
+    if (mode != saved) test = -1;
+    if (test >= 0) mode = test;
+    if (mode < 0 || mode > 2) mode = 0;
+    if (volume < 0) volume = 0;
+    if (volume > 400) volume = 400;
+    if (noise < 0 || noise > 3) noise = 2;
+    if (mode && !s_mode) s_ask_again = 1;
+    if (mode != 2 || s_mode != 2) s_talked = 0;
+    s_volume = volume;
+    s_auto_level = auto_level != 0;
+    s_noise = noise;
+    s_echo = echo != 0;
+    s_mode = mode;
+    s_set_gen++;
+}
+
+int xbox_mic_mode(void) { return s_mode; }
+
+/* The talk button is down now: called at every poll of it, so it also lets go
+ * when the polls stop (a menu, another window). */
+void xbox_mic_talk(void)
+{
+    s_talk_at = GetTickCount();
+    s_talked = 1;
+}
+
+static int mic_sending(void)
+{
+    return s_mode == 1 || (s_mode == 2 && s_talked && GetTickCount() - s_talk_at < TALK_TAIL_MS);
+}
+
+/* A microphone was opened: what was learned from the one before is over. */
+static void gate_new_mic(void);
 
 static void gate_config(void)
 {
     const char *e = getenv("RECOMP_XBLC_GATE");
-    double db = 10.0;
+    static const double DB[4] = { 0.0, 6.0, 10.0, 15.0 };
+    double db = DB[s_noise & 3];
     if (e && *e)
         db = atof(e);
     s_gate_ratio = db > 0.0 ? pow(10.0, db / 20.0) : 0.0;
+    s_gate_stay = pow(10.0, (db < GATE_STAY_DB ? db : GATE_STAY_DB) / 20.0);
     if (s_gate_ratio > 0.0)
         fprintf(stderr, "  [XBLC] noise gate %.1f dB over the background "
                         "(RECOMP_XBLC_GATE)\n", db);
@@ -227,9 +321,15 @@ static void gate_config(void)
 }
 
 /* Gate one block of n samples covering ms milliseconds, in place. Returns
- * nonzero when the block was passed. */
+ * nonzero when the block was passed.
+ *
+ * What comes back is the block GATE_AHEAD earlier: the gate opens on the
+ * block that is loud enough, and by then the word has often begun softly
+ * ("s", "h", "f"), so the 40 ms before it are let through as well. */
 static int gate_block(int16_t *pcm, unsigned n, unsigned ms)
 {
+    static int16_t  ahead[GATE_AHEAD][GATE_BLOCK];
+    static unsigned ahead_n, ahead_pos;
     double sum = 0.0, rms, floor_rms, gain, step;
     unsigned i;
     int open;
@@ -243,10 +343,15 @@ static int gate_block(int16_t *pcm, unsigned n, unsigned ms)
         sum += (double)pcm[i] * (double)pcm[i];
     rms = sqrt(sum / (double)n);
 
-    s_gate_hist[s_gate_pos] = rms;
-    s_gate_pos = (s_gate_pos + 1u) % GATE_WINDOW;
-    if (s_gate_n < GATE_WINDOW)
-        s_gate_n++;
+    /* A microphone that is starting up, or muted, gives plain zeros. That is
+     * no room: learned as one, it made the real room count as speech for the
+     * three seconds until it was forgotten. */
+    if (rms >= 1.0) {
+        s_gate_hist[s_gate_pos] = rms;
+        s_gate_pos = (s_gate_pos + 1u) % GATE_WINDOW;
+        if (s_gate_n < GATE_WINDOW)
+            s_gate_n++;
+    }
     floor_rms = rms;
     for (i = 0; i < s_gate_n; i++)
         if (s_gate_hist[i] < floor_rms)
@@ -255,9 +360,12 @@ static int gate_block(int16_t *pcm, unsigned n, unsigned ms)
     floor_rms *= 1.5;
     s_gate_floor = floor_rms;
 
-    open = rms > floor_rms * s_gate_ratio && rms > GATE_MIN_RMS;
+    /* A word opens the gate with its loudest part; its softer parts, and the
+     * words after it, then only have to be a little over the room. */
+    open = rms > floor_rms * (s_gate_hold_ms ? s_gate_stay : s_gate_ratio)
+        && rms > GATE_MIN_RMS;
     if (open)
-        s_gate_hold_ms = GATE_HOLD_MS;
+        s_gate_hold_ms = GATE_HOLD_MS + GATE_AHEAD * ms;   /* the hold counts from the sound itself */
     else if (s_gate_hold_ms > ms)
         s_gate_hold_ms -= ms;
     else
@@ -267,6 +375,20 @@ static int gate_block(int16_t *pcm, unsigned n, unsigned ms)
     s_gate_blocks++;
     if (gain > 0.0)
         s_gate_open_blocks++;
+
+    if (n <= GATE_BLOCK) {
+        if (ahead_n != n) {             /* first block, or the rate changed */
+            memset(ahead, 0, sizeof ahead);
+            ahead_n = n;
+            ahead_pos = 0;
+        }
+        for (i = 0; i < n; i++) {
+            int16_t now = pcm[i];
+            pcm[i] = ahead[ahead_pos][i];
+            ahead[ahead_pos][i] = now;
+        }
+        ahead_pos = (ahead_pos + 1u) % GATE_AHEAD;
+    }
 
     /* Ramp from the last block's gain to this one across the block. */
     step = (gain - s_gate_gain) / (double)n;
@@ -299,6 +421,14 @@ static int    s_agc_on = -1;
 static double s_agc_level;              /* speech level, rms */
 static double s_agc_gain = 1.0;
 
+static void gate_new_mic(void)
+{
+    s_gate_n = s_gate_pos = 0;
+    s_gate_hold_ms = 0;
+    s_agc_level = 0.0;
+    s_agc_gain = 1.0;
+}
+
 static void agc_block(int16_t *pcm, unsigned n, int passed)
 {
     double sum = 0.0, rms, want, g0, step;
@@ -306,7 +436,7 @@ static void agc_block(int16_t *pcm, unsigned n, int passed)
 
     if (s_agc_on < 0) {
         const char *e = getenv("RECOMP_XBLC_AGC");
-        s_agc_on = !(e && *e == '0');
+        s_agc_on = s_auto_level && !(e && *e == '0');
         fprintf(stderr, "  [XBLC] automatic gain %s (RECOMP_XBLC_AGC)\n",
                 s_agc_on ? "on, speech to -20 dBFS" : "off");
         fflush(stderr);
@@ -348,6 +478,19 @@ static void agc_block(int16_t *pcm, unsigned n, int passed)
     }
 }
 
+/* The player's microphone volume, after everything else. */
+static void volume_block(int16_t *pcm, unsigned n)
+{
+    int vol = s_volume;
+    unsigned i;
+    if (vol == 100)
+        return;
+    for (i = 0; i < n; i++) {
+        int v = pcm[i] * vol / 100;
+        pcm[i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+    }
+}
+
 /* One line every 30 s: how loud the background is and how often the gate
  * was open, for tuning RECOMP_XBLC_GATE. */
 static void gate_report(void)
@@ -367,18 +510,72 @@ static void gate_report(void)
     last_open = s_gate_open_blocks;
 }
 
-#if defined(_WIN32)
-/* Eight 20 ms capture buffers, sized for the highest rate. */
-#define CAP_BUFS     8
+/* A microphone turned up so far that it is overloaded all the time (Linux on a
+ * laptop: 100 % and +36 dB of boost) is one long roar. The gate rightly takes
+ * that for the room and never opens, so nobody hears the player, who is not
+ * told why. A room is never this loud: nearly every block of 5 seconds over
+ * -16 dBFS; shouting has gaps. The game is told, and tells the player. */
+#define LOUD_BLOCKS  250u               /* 5 s of 20 ms blocks */
+#define LOUD_RMS     5200.0             /* -16 dBFS */
+
+void (*xbox_mic_loud_hook)(int loud);   /* 1: too loud, 0: right; every block, on the microphone's thread */
+static uint8_t  s_loud_hist[LOUD_BLOCKS];
+static unsigned s_loud_n, s_loud_pos, s_loud_count;
+static int      s_loud;
+
+static void loud_new_mic(void)
+{
+    memset(s_loud_hist, 0, sizeof s_loud_hist);
+    s_loud_n = s_loud_pos = s_loud_count = 0;
+}
+
+static void loud_block(const int16_t *pcm, unsigned n)
+{
+    double sum = 0.0;
+    unsigned i;
+    int now;
+
+    for (i = 0; i < n; i++)
+        sum += (double)pcm[i] * (double)pcm[i];
+    now = n && sum / (double)n > LOUD_RMS * LOUD_RMS;
+    s_loud_count += (unsigned)now - s_loud_hist[s_loud_pos];
+    s_loud_hist[s_loud_pos] = (uint8_t)now;
+    s_loud_pos = (s_loud_pos + 1u) % LOUD_BLOCKS;
+    if (s_loud_n < LOUD_BLOCKS)
+        s_loud_n++;
+    if (s_loud_n < LOUD_BLOCKS)
+        return;
+
+    if (!s_loud && s_loud_count * 10u >= LOUD_BLOCKS * 9u) {
+        s_loud = 1;
+        fprintf(stderr, "  [XBLC] the microphone is overloaded: too loud all the time, nothing is sent\n");
+        fflush(stderr);
+    } else if (s_loud && s_loud_count * 2u < LOUD_BLOCKS) {
+        s_loud = 0;
+        fprintf(stderr, "  [XBLC] the microphone's level is right again\n");
+        fflush(stderr);
+    }
+    if (xbox_mic_loud_hook)
+        xbox_mic_loud_hook(s_loud);     /* the game may start listening later than the microphone */
+}
+
+/* A source of microphone sound gives blocks of 20 ms:
+ *   dev_open   starts it at a rate; 0, or an error number
+ *   dev_read   the next whole block, if there is one: 1, else 0
+ *   dev_close  lets it go
+ * Only the microphone thread calls them. */
 #define CAP_MS       20
 #define CAP_SAMPLES  (24000 * CAP_MS / 1000)
+
+#if defined(_WIN32)
+/* Eight capture buffers that go round, oldest first. */
+#define CAP_BUFS     8
 static HWAVEIN  s_wavein;
 static WAVEHDR  s_hdr[CAP_BUFS];
 static int16_t  s_capbuf[CAP_BUFS][CAP_SAMPLES];
-static unsigned s_open_rate;
-static int      s_mic_wanted;           /* plugged in, and not switched off */
+static unsigned s_cap_next;
 
-static void mic_close(void)
+static void dev_close(void)
 {
     int i;
     if (!s_wavein)
@@ -388,18 +585,14 @@ static void mic_close(void)
         waveInUnprepareHeader(s_wavein, &s_hdr[i], sizeof s_hdr[i]);
     waveInClose(s_wavein);
     s_wavein = NULL;
-    s_open_rate = 0;
 }
 
-static void mic_open(unsigned rate)
+static unsigned dev_open(unsigned rate)
 {
     WAVEFORMATEX wf;
     MMRESULT r;
-    unsigned frames = rate * CAP_MS / 1000u;
     int i;
 
-    mic_close();
-    s_ring_head = s_ring_count = 0;
     memset(&wf, 0, sizeof wf);
     wf.wFormatTag      = WAVE_FORMAT_PCM;
     wf.nChannels       = 1;
@@ -408,28 +601,211 @@ static void mic_open(unsigned rate)
     wf.nBlockAlign     = 2;
     wf.nAvgBytesPerSec = rate * 2u;
 
-    r = waveInOpen(&s_wavein, WAVE_MAPPER, &wf, 0, 0, CALLBACK_NULL);
+    r = waveInGetNumDevs() ? waveInOpen(&s_wavein, WAVE_MAPPER, &wf, 0, 0, CALLBACK_NULL)
+                           : MMSYSERR_NODRIVER;
     if (r != MMSYSERR_NOERROR) {
-        static int warned;
         s_wavein = NULL;
-        if (!warned++) {
-            fprintf(stderr, "  [XBLC] no microphone (waveInOpen %u Hz: error %u); "
-                            "the headset sends silence\n", rate, (unsigned)r);
-            fflush(stderr);
-        }
-        return;
+        return (unsigned)r;
     }
     for (i = 0; i < CAP_BUFS; i++) {
         memset(&s_hdr[i], 0, sizeof s_hdr[i]);
         s_hdr[i].lpData = (LPSTR)s_capbuf[i];
-        s_hdr[i].dwBufferLength = frames * 2u;
+        s_hdr[i].dwBufferLength = rate * CAP_MS / 1000u * 2u;
         waveInPrepareHeader(s_wavein, &s_hdr[i], sizeof s_hdr[i]);
         waveInAddBuffer(s_wavein, &s_hdr[i], sizeof s_hdr[i]);
     }
+    s_cap_next = 0;
     waveInStart(s_wavein);
-    s_open_rate = rate;
-    fprintf(stderr, "  [XBLC] microphone open at %u Hz\n", rate);
-    fflush(stderr);
+    return 0;
+}
+
+static int dev_read(int16_t *pcm, unsigned n)
+{
+    WAVEHDR *h = &s_hdr[s_cap_next];
+    unsigned got;
+
+    if (!(h->dwFlags & WHDR_DONE))
+        return 0;
+    got = h->dwBytesRecorded / 2u;
+    if (got > n) got = n;
+    memcpy(pcm, h->lpData, got * 2u);
+    memset(pcm + got, 0, (n - got) * 2u);
+    h->dwFlags &= ~WHDR_DONE;
+    h->dwBytesRecorded = 0;
+    waveInAddBuffer(s_wavein, h, sizeof *h);
+    s_cap_next = (s_cap_next + 1u) % CAP_BUFS;
+    return got != 0;                    /* a device that is gone gives them back empty */
+}
+#elif defined(MIC_SDL)
+static SDL_AudioStream *s_sdl_mic;
+
+static void dev_close(void)
+{
+    if (s_sdl_mic)
+        SDL_DestroyAudioStream(s_sdl_mic);
+    s_sdl_mic = NULL;
+}
+
+static unsigned dev_open(unsigned rate)
+{
+    SDL_AudioSpec spec;
+    int count = 0;
+    SDL_AudioDeviceID *list;
+
+    if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO))
+        return 1;
+    list = SDL_GetAudioRecordingDevices(&count);
+    SDL_free(list);
+    if (count < 1)
+        return 6;                       /* what Windows says for none */
+    memset(&spec, 0, sizeof spec);
+    spec.freq = (int)rate;
+    spec.format = SDL_AUDIO_S16;
+    spec.channels = 1;
+    s_sdl_mic = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_RECORDING, &spec, NULL, NULL);
+    if (!s_sdl_mic || !SDL_ResumeAudioStreamDevice(s_sdl_mic)) {
+        dev_close();
+        return 2;
+    }
+    return 0;
+}
+
+static int dev_read(int16_t *pcm, unsigned n)
+{
+    if (SDL_GetAudioStreamAvailable(s_sdl_mic) < (int)(n * 2u))
+        return 0;
+    return SDL_GetAudioStreamData(s_sdl_mic, pcm, (int)(n * 2u)) == (int)(n * 2u);
+}
+#elif defined(MIC_AAUDIO)
+/* Android: straight to AAudio, for its "voice communication" input. With it the
+ * phone takes its own speaker's sound out of the microphone; without, the game's
+ * music and shots went out as speech. RECOMP_XBLC_AEC=0: the plain input. */
+static AAudioStream *s_aa;
+static int16_t  s_aa_part[CAP_SAMPLES];
+static unsigned s_aa_n;
+
+static void dev_close(void)
+{
+    if (s_aa)
+        AAudioStream_close(s_aa);
+    s_aa = NULL;
+}
+
+/* Android asks the player the first time; this waits for the answer, on the
+ * microphone's thread only. A no is kept until the player turns the
+ * microphone on again. An app built
+ * without the permission in its manifest (H2_VOICE, build_apk.sh) is told no
+ * without a question. */
+static unsigned dev_open(unsigned rate)
+{
+    static int allowed = -1;
+    const char *e = getenv("RECOMP_XBLC_AEC");
+    AAudioStreamBuilder *b = NULL;
+    aaudio_result_t r;
+
+    if (!SDL_WasInit(SDL_INIT_AUDIO))
+        return 1;                       /* the game is not up yet */
+    if (allowed < 0 || (!allowed && s_ask_again))
+        allowed = SDL_AndroidRequestPermission("android.permission.RECORD_AUDIO") == SDL_TRUE;
+    s_ask_again = 0;
+    if (!allowed)
+        return 5;
+    if (AAudio_createStreamBuilder(&b) != AAUDIO_OK)
+        return 2;
+    AAudioStreamBuilder_setDirection(b, AAUDIO_DIRECTION_INPUT);
+    AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_I16);
+    AAudioStreamBuilder_setChannelCount(b, 1);
+    AAudioStreamBuilder_setSampleRate(b, (int32_t)rate);
+    AAudioStreamBuilder_setInputPreset(b, (e && *e == '0') || !s_echo ? AAUDIO_INPUT_PRESET_VOICE_RECOGNITION
+                                                         : AAUDIO_INPUT_PRESET_VOICE_COMMUNICATION);
+    r = AAudioStreamBuilder_openStream(b, &s_aa);
+    AAudioStreamBuilder_delete(b);
+    if (r != AAUDIO_OK) {
+        s_aa = NULL;
+        return 3;
+    }
+    if (AAudioStream_getSampleRate(s_aa) != (int32_t)rate || AAudioStream_getChannelCount(s_aa) != 1
+        || AAudioStream_getFormat(s_aa) != AAUDIO_FORMAT_PCM_I16
+        || AAudioStream_requestStart(s_aa) != AAUDIO_OK) {
+        dev_close();
+        return 4;
+    }
+    s_aa_n = 0;
+    return 0;
+}
+
+static int dev_read(int16_t *pcm, unsigned n)
+{
+    aaudio_result_t r = AAudioStream_read(s_aa, s_aa_part + s_aa_n, (int32_t)(n - s_aa_n), 0);
+
+    if (r > 0)
+        s_aa_n += (unsigned)r;
+    if (s_aa_n < n)
+        return 0;                       /* a headset change ends the stream: no sound, opened again */
+    memcpy(pcm, s_aa_part, n * 2u);
+    s_aa_n = 0;
+    return 1;
+}
+#else
+static void dev_close(void) {}
+static unsigned dev_open(unsigned rate) { (void)rate; return 6; }
+static int dev_read(int16_t *pcm, unsigned n) { (void)pcm; (void)n; return 0; }
+#endif
+
+/* RECOMP_XBLC_MIC=<file.wav>: a recording in place of the microphone, over and
+ * over with a second between, for testing with real speech and nobody there. It
+ * goes the microphone's whole way. 16-bit, any rate; of two channels the left. */
+static int16_t *s_file;
+static unsigned s_file_n, s_file_rate;
+static double   s_file_at;
+static ULONGLONG s_file_t0;
+static unsigned long s_file_blocks;
+
+static unsigned le(const uint8_t *p, int n) { unsigned v = 0; while (n--) v = v << 8 | p[n]; return v; }
+
+static int file_load(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    uint8_t h[24];
+    unsigned ch = 0, bits = 0, len, i;
+
+    if (!f || fread(h, 1, 12, f) != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4))
+        goto bad;
+    while (fread(h, 1, 8, f) == 8) {
+        len = le(h + 4, 4);
+        if (!memcmp(h, "fmt ", 4) && len >= 16) {
+            if (fread(h, 1, 16, f) != 16) break;
+            ch = le(h + 2, 2); s_file_rate = le(h + 4, 4); bits = le(h + 14, 2);
+            fseek(f, (long)(len - 16 + (len & 1)), SEEK_CUR);
+        } else if (!memcmp(h, "data", 4)) {
+            if (bits != 16 || ch < 1 || ch > 2 || s_file_rate < 1000 || len > 0x8000000u) break;
+            s_file = (int16_t *)malloc(len + 4u);
+            if (!s_file) break;
+            s_file_n = (unsigned)(fread(s_file, 2u * ch, len / (2u * ch), f));
+            for (i = 0; ch == 2 && i < s_file_n; i++) s_file[i] = s_file[2 * i];
+            break;
+        } else
+            fseek(f, (long)(len + (len & 1)), SEEK_CUR);
+    }
+bad:
+    if (f) fclose(f);
+    return s_file && s_file_n > 1;
+}
+
+static int file_read(int16_t *pcm, unsigned n, unsigned rate)
+{
+    unsigned i;
+    if (GetTickCount64() - s_file_t0 < s_file_blocks * CAP_MS)
+        return 0;
+    s_file_blocks++;
+    for (i = 0; i < n; i++) {
+        unsigned k = (unsigned)s_file_at;
+        double t = s_file_at - k;
+        pcm[i] = k + 1u < s_file_n ? (int16_t)(s_file[k] * (1.0 - t) + s_file[k + 1u] * t) : 0;
+        s_file_at += (double)s_file_rate / rate;
+        if (s_file_at >= (double)s_file_n + s_file_rate) s_file_at = 0.0;
+    }
+    return 1;
 }
 
 /* RECOMP_XBLC_MIC_WAV=<file>: record the microphone as a stereo WAV, left
@@ -505,61 +881,152 @@ static void wav_write(const int16_t *raw, const int16_t *gated, unsigned n,
     }
 }
 
-/* Move every finished capture buffer into the ring and hand it back. */
-static void mic_poll(void)
-{
-    int i;
+/* The microphone's thread. One that is not there, or was pulled out, is looked
+ * for again every two seconds; the last few changes are not logged, for one
+ * with a bad contact. */
+#define MIC_RETRY_MS 2000u              /* between looks for a microphone */
+#define MIC_DEAD_MS  1000u              /* no sound for this long: unplugged */
+#define MIC_LOG_MOST 40
 
-    if (!s_mic_wanted)
+static void mic_say(const char *what, unsigned a, unsigned b)
+{
+    static int said;
+    if (said++ >= MIC_LOG_MOST)
         return;
-    if (s_open_rate != s_rate)
-        mic_open(s_rate);
-    if (!s_wavein)
-        return;
-    for (i = 0; i < CAP_BUFS; i++) {
-        WAVEHDR *h = &s_hdr[i];
-        if (!(h->dwFlags & WHDR_DONE))
+    fprintf(stderr, "  [XBLC] ");
+    fprintf(stderr, what, a, b);
+    fprintf(stderr, "\n");
+    fflush(stderr);
+}
+
+static DWORD WINAPI mic_thread(LPVOID unused)
+{
+    static int16_t raw[CAP_SAMPLES], pcm[CAP_SAMPLES];
+    unsigned open_rate = 0;             /* 0: not open */
+    int missing = 0, tried = 0, sent = 0;
+    int echo = s_echo;
+    unsigned gen = s_set_gen;
+    ULONGLONG last_try = 0, heard = 0;
+
+    (void)unused;
+    for (;;) {
+        unsigned rate = s_rate, n;
+        ULONGLONG now = GetTickCount64();
+
+        if (!s_mode) {                  /* off: nothing is open, nothing is kept */
+            if (open_rate) {
+                if (!s_file) dev_close();
+                open_rate = 0;
+                mic_say("the microphone is closed: turned off", 0, 0);
+            }
+            EnterCriticalSection(&s_ring_lock);
+            s_ring_count = 0;
+            s_ring_flowing = 0;
+            LeaveCriticalSection(&s_ring_lock);
+            if (s_loud) {
+                s_loud = 0;
+                if (xbox_mic_loud_hook) xbox_mic_loud_hook(0);
+            }
+            missing = tried = 0;
+            Sleep(20);
             continue;
-        {
-            static int16_t raw[CAP_SAMPLES];
-            unsigned n = h->dwBytesRecorded / 2u;
-            if (n > CAP_SAMPLES) n = CAP_SAMPLES;
-            memcpy(raw, h->lpData, n * 2u);
-            highpass_block((int16_t *)h->lpData, n, s_open_rate);
-            agc_block((int16_t *)h->lpData, n,
-                      gate_block((int16_t *)h->lpData, n, n * 1000u / s_open_rate));
-            gate_report();
-            wav_write(raw, (const int16_t *)h->lpData, n, s_open_rate);
         }
-        ring_push((const int16_t *)h->lpData, h->dwBytesRecorded / 2u);
-        h->dwFlags &= ~WHDR_DONE;
-        h->dwBytesRecorded = 0;
-        waveInAddBuffer(s_wavein, h, sizeof *h);
+        if (gen != s_set_gen) {
+            gen = s_set_gen;
+            s_gate_ratio = -1.0;        /* read again at the next block */
+            s_agc_on = -1;
+            if (echo != s_echo) {
+                echo = s_echo;
+#if defined(MIC_AAUDIO)
+                if (open_rate && !s_file) { dev_close(); open_rate = 0; tried = 0; }
+#endif
+            }
+        }
+
+        if (open_rate && !s_file && now - heard > MIC_DEAD_MS) {
+            mic_say("the microphone stopped", 0, 0);
+            dev_close();
+            open_rate = 0;
+            last_try = now;
+        }
+        if (open_rate && open_rate != rate) {
+            if (!s_file) dev_close();
+            open_rate = 0;
+            tried = 0;                  /* at once: only the rate changed */
+        }
+        if (!open_rate) {
+            unsigned err = 0;
+            if (tried && now - last_try < MIC_RETRY_MS) {
+                Sleep(20);
+                continue;
+            }
+            if (!s_file) err = dev_open(rate);
+            now = GetTickCount64();     /* opening can take a while */
+            tried = 1;
+            last_try = now;
+            if (err) {
+                if (!missing)
+                    mic_say("no microphone (%u Hz: error %u); the headset sends "
+                            "silence until there is one", rate, err);
+                missing = 1;
+                continue;
+            }
+            missing = 0;
+            open_rate = rate;
+            heard = now;
+            s_file_t0 = now;
+            s_file_blocks = 0;
+            gate_new_mic();
+            loud_new_mic();
+            mic_say(s_file ? "recording in place of the microphone, at %u Hz"
+                           : "microphone open at %u Hz", rate, 0);
+        }
+        n = open_rate * CAP_MS / 1000u;
+        while (s_file ? file_read(raw, n, open_rate) : dev_read(raw, n)) {
+            heard = GetTickCount64();
+            memcpy(pcm, raw, n * 2u);
+            highpass_block(pcm, n, open_rate);
+            loud_block(pcm, n);
+            agc_block(pcm, n, gate_block(pcm, n, CAP_MS));
+            volume_block(pcm, n);
+            gate_report();
+            wav_write(raw, pcm, n, open_rate);
+            if (mic_sending()) {
+                if (!sent && s_mode == 2) mic_say("push to talk: sending", 0, 0);
+                sent = 1;
+                ring_push(pcm, n);
+            } else
+                sent = 0;
+        }
+        Sleep(2);
     }
 }
 
 void usb_xblc_start(void)
 {
+    static int started;
     const char *e = getenv("RECOMP_XBLC_MIC");
-    s_mic_wanted = !(e && (*e == '0' || strcmp(e, "tone") == 0));
+    HANDLE th;
+
+    if (started++)
+        return;
+    InitializeCriticalSection(&s_ring_lock);
     s_tone = e && strcmp(e, "tone") == 0;
     if (s_tone) {
-        fprintf(stderr, "  [XBLC] microphone replaced by a test tone "
-                        "(RECOMP_XBLC_MIC=tone)\n");
-        fflush(stderr);
-    } else if (!s_mic_wanted) {
-        fprintf(stderr, "  [XBLC] microphone off (RECOMP_XBLC_MIC=0)\n");
-        fflush(stderr);
+        mic_say("microphone replaced by a test tone (RECOMP_XBLC_MIC=tone)", 0, 0);
+        return;
     }
+    if (e && strcmp(e, "0") == 0) {
+        mic_say("microphone off (RECOMP_XBLC_MIC=0)", 0, 0);
+        return;
+    }
+    if (e && strstr(e, ".wav") && !file_load(e)) {
+        mic_say("RECOMP_XBLC_MIC: not a 16-bit WAV file; the headset sends silence", 0, 0);
+        return;
+    }
+    th = CreateThread(NULL, 0, mic_thread, NULL, 0, NULL);
+    if (th) CloseHandle(th);
 }
-#else
-static void mic_poll(void) {}
-void usb_xblc_start(void)
-{
-    const char *e = getenv("RECOMP_XBLC_MIC");
-    s_tone = e && strcmp(e, "tone") == 0;
-}
-#endif
 
 /* RECOMP_XBLC_MIC=tone: a test signal in place of the microphone, for
  * checking the voice path with nobody talking. Bursts of a warbling tone,
@@ -611,17 +1078,22 @@ int usb_xblc_mic_frame(uint8_t *out, int max)
     if ((int)(n * 2u) > max)
         n = (unsigned)max / 2u;
 
+    if (!s_mode || (s_tone && !mic_sending())) {
+        memset(out, 0, n * 2u);
+        s_mic_frames++;
+        return (int)(n * 2u);
+    }
     if (s_tone) {
         tone_fill(pcm, n);
         s_mic_frames++;
         memcpy(out, pcm, n * 2u);
         return (int)(n * 2u);
     }
-    mic_poll();
     got = ring_pop(pcm, n);
     if (got < n) {
         memset(pcm + got, 0, (n - got) * sizeof pcm[0]);
-        s_mic_underruns++;
+        if (mic_sending())
+            s_mic_underruns++;
     }
     s_mic_frames++;
     memcpy(out, pcm, n * 2u);

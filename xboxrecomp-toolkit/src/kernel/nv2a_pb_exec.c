@@ -3822,7 +3822,9 @@ static int xf_clip_poly(const Nv2aVshOutput *in, int n, int pl,
     return m;
 }
 
-/* RECOMP_CLIP_NEAR_Z=0 clips at w only. */
+/* RECOMP_CLIP_NEAR_Z=0 clips at w only. With SET_ZMIN_MAX_CONTROL's ZCLAMP set (bits 4-7), the NV2A clamps the
+ * depth and clips nothing at the near plane. Halo 2 draws the characters' shadow pictures that way, from a plane
+ * that passes through the body: clipped there, most of the body was missing from its shadow (GitHub issue #70). */
 static int xf_near_clip_enabled(void)
 {
     static int near_z = -1;
@@ -3831,7 +3833,7 @@ static int xf_near_clip_enabled(void)
         const char *e = getenv("RECOMP_CLIP_NEAR_Z");
         near_z = !(e && e[0] == '0');
     }
-    return near_z;
+    return near_z && !((nv2a_backend_reg(0x1D78) >> 4) & 0xF);
 }
 
 static void raster_xf_clipped(const Nv2aVshOutput *a, const Nv2aVshOutput *b,

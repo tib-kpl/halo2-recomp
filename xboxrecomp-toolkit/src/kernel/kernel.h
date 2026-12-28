@@ -576,6 +576,10 @@ int      xbox_vdisk_close(HANDLE h);
 uint64_t xbox_vdisk_size(int part);
 NTSTATUS xbox_vdisk_io(HANDLE h, int write, void *buf, uint32_t len,
                        const LARGE_INTEGER *off, uint32_t *done);
+/* kernel_file.c: how many of a file's first `size` bytes can be read; no hook runs and its position stays (-1: cannot
+ * tell) */
+long long xbox_FileCheckRead(HANDLE h, uint32_t size, void *first, uint32_t keep);
+HANDLE    xbox_HostHandle(uint32_t token);     /* kernel_bridge.c: the host handle of a guest one */
 int      xbox_vdisk_get_pos(HANDLE h, uint64_t *pos);
 int      xbox_vdisk_set_pos(HANDLE h, uint64_t pos);
 

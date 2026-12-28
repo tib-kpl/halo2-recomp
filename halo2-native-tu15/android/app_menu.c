@@ -71,7 +71,10 @@ enum { S_RES, S_FPS, S_SHOWFPS, S_HIRES, S_FOV, S_CROSS, S_BLUR, S_CUT, S_BOT, S
        S_GYRO, S_GSENS, S_GINVX, S_GINVY, S_COUNT, S_ASKED = S_COUNT, S_RATELOW, S_RATEKNOWN, S_GEAR, S_HINT,
        S_MOUSE, S_MSENS, S_MINV, S_DRAW, S_PROMPTS, S_SMOOTH, S_ANISO,
        S_SPEAKERS, S_REVERB, S_VMASTER, S_VMUSIC, S_VDIALOGUE, S_VEFFECTS, S_VAMBIENT, S_VIBRATION, S_CROUCH, S_ZOOM,
-       S_FULL, S_KAI, S_CONSOLES, S_VSYNC, S_WIDE, S_AA, S_COOP, S_ALL };
+       S_FULL, S_KAI, S_CONSOLES, S_VSYNC, S_WIDE, S_AA, S_COOP,
+       S_MIC, S_MICVOL, S_MICAUTO, S_MICNOISE, S_MICECHO, S_ALL };
+/* mic_*: the microphone (voice chat; the user, 2026-12-28): off until the player turns it on, 1 always on, 2 push to
+ * talk (toolkit usb_xblc.c). */
 /* systemlink_coop: System Link campaign co-op, on as in the Windows build (h2_coop.c); not a row anywhere */
 /* fullscreen, xlinkkai, syslink_consoles (the user, 2026-12-22: the Halo 2 Settings app, settings_app.py; the Linux
  * game only, not rows here): read once at the start (app_menu_saved, app_linux.c). */
@@ -147,6 +150,11 @@ static Setting s_set[S_ALL] = {
     { "widescreen", 1, 0, 4, 1 },       /* the next start: 0 4:3, 1 the monitor's shape, 2 16:9, 3 16:10, 4 21:9 */
     { "aa", 0, 0, 1, 1 },               /* 1 SMAA (vk_smaa.c) */
     { "systemlink_coop", 1, 0, 1, 1 },
+    { "mic_mode", 0, 0, 2, 1 },
+    { "mic_volume", 100, 25, 300, 25 },
+    { "mic_auto", 1, 0, 1, 1 },
+    { "mic_noise", 2, 0, 3, 1 },
+    { "mic_echo", 1, 0, 1, 1 },         /* Android only: the phone takes its own sound out */
 };
 #ifndef __ANDROID__
 int app_menu_value(const char *name);
@@ -265,6 +273,7 @@ static double res_scale(int v) { return v == 3 ? 4.0 : v == 2 ? 2.0 : v ? match_
 static double res_scale(int v) { return v >= 2 ? 1.0 + (v - 1) * 0.5 : v ? match_display() : 1.0; }
 #endif
 
+void xbox_mic_set(int mode, int volume, int auto_level, int noise, int echo);      /* toolkit usb_xblc.c */
 static void apply(int id, int boot)
 {
     int v = s_set[id].value;
@@ -326,6 +335,10 @@ static void apply(int id, int boot)
         break;
     case S_GYRO: case S_GSENS: case S_GINVX: case S_GINVY:
         h2_gyro_apply(s_set[S_GYRO].value, s_set[S_GSENS].value, s_set[S_GINVX].value, s_set[S_GINVY].value);
+        break;
+    case S_MIC: case S_MICVOL: case S_MICAUTO: case S_MICNOISE: case S_MICECHO:
+        xbox_mic_set(s_set[S_MIC].value, s_set[S_MICVOL].value, s_set[S_MICAUTO].value, s_set[S_MICNOISE].value,
+                     s_set[S_MICECHO].value);
         break;
     case S_PROMPTS: g_h2_button_prompts = v; break;     /* the next icon drawn is in the new style (h2_buttons.c) */
 #ifndef __ANDROID__
@@ -776,6 +789,12 @@ JNIEXPORT void JNICALL Java_org_halo2recomp_game_MainActivity_nativeShaderSkip(J
     build_hold(0);
 }
 
+static int voice_on(void)
+{
+    const char *e = getenv("RECOMP_USB_XBLC");
+    return !e || *e != '0';
+}
+
 /* "name=value,lo,hi,step;..." in menu order */
 JNIEXPORT jstring JNICALL Java_org_halo2recomp_game_MainActivity_nativeSettingsGet(JNIEnv *env, jclass c)
 {
@@ -793,6 +812,12 @@ JNIEXPORT jstring JNICALL Java_org_halo2recomp_game_MainActivity_nativeSettingsG
         }
         n += (size_t)snprintf(out + n, sizeof out - n, "%s=%d,%d,%d,%d;", s_set[i].name, s_set[i].value,
                               s_set[i].lo, s_set[i].hi, s_set[i].step);
+    }
+    {
+        if (voice_on())
+            for (i = S_MIC; i <= S_MICECHO && n < sizeof out; i++)
+                n += (size_t)snprintf(out + n, sizeof out - n, "%s=%d,%d,%d,%d;", s_set[i].name, s_set[i].value,
+                                      s_set[i].lo, s_set[i].hi, s_set[i].step);
     }
     return (*env)->NewStringUTF(env, out);
 }
@@ -906,6 +931,7 @@ JNIEXPORT jint JNICALL Java_org_halo2recomp_game_MainActivity_nativeSettingValue
     if (!k) return -1;
     for (i = 0; i < S_ALL; i++)
         if (!strcmp(k, s_set[i].name)) v = s_set[i].value;
+    if (!strncmp(k, "mic_", 4) && !voice_on()) v = -1;      /* no voice chat here: no Talk button either */
     (*env)->ReleaseStringUTFChars(env, name, k);
     return v;
 }

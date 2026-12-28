@@ -12,6 +12,7 @@
  * pad plugged into the PC drives this one.
  */
 #include "usb_gamepad.h"
+#include "usb_xblc.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -566,6 +567,12 @@ static int usb_gamepad_report_inner(int pad, uint8_t *out, int max);
 int usb_gamepad_report(int pad, uint8_t *out, int max)
 {
     int n = usb_gamepad_report_inner(pad, out, max);
+    /* Push to talk: White held on player 1's pad, the keyboard or the touch
+     * screen, the button Halo 2 itself uses to talk to the whole team. Here,
+     * where every platform's input comes together, and before the filter, so
+     * a bot's presses do not open the player's microphone. */
+    if (n == 20 && pad == 0 && out[4 + XBOX_BUTTON_WHITE] >= 30)
+        xbox_mic_talk();
     if (n == 20 && g_usb_gamepad_report_filter)
         g_usb_gamepad_report_filter(pad, out);
     if (n == 20 && g_usb_gamepad_report_hook)

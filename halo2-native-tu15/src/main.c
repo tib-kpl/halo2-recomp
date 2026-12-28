@@ -920,6 +920,10 @@ int main(void)
             g_h2_no_public_servers = 1;
             xbox_audio_off = 1;
             _putenv_s("RECOMP_XBLC_MIC", "0");
+        } else if (!getenv("RECOMP_USB_XBLC")) {
+            /* voice chat: a Communicator in player 1's controller (the user, 2026-12-28). The microphone itself is
+             * off until the player turns it on (settings.ini [audio] mic_mode). RECOMP_USB_XBLC=0: none, tests. */
+            _putenv_s("RECOMP_USB_XBLC", "hub");
         }
     }
 #endif

@@ -147,6 +147,43 @@ static void save_failed(int back)
     note(back ? T("The game could not be saved. Is the disk full? Your last save is kept.")
               : T("The game could not be saved. Is the disk full?"));
 }
+/* the microphone is turned up so far that nothing is sent (toolkit usb_xblc.c): the same line */
+extern void (*xbox_mic_loud_hook)(int loud);
+static volatile LONG s_mic_loud;
+static void mic_loud(int loud) { InterlockedExchange(&s_mic_loud, loud); }
+/* Told where the player is there to read it (the main menu, a lobby, a match; not a black screen at the start): up to
+ * three times, two minutes apart, sooner in a lobby, where the talking begins; and once when the level is right. */
+int xbox_mic_mode(void);                    /* toolkit usb_xblc.c: 0 off, 1 always on, 2 push to talk */
+void h2_mic_note(int mode)                  /* the microphone key (h2_keys.c), and once at the start when it is on */
+{
+    note(mode == 2 ? T("Push to talk: others hear you while you hold the key.")
+       : mode ? T("Microphone on: others can hear you.") : T("Microphone off."));
+}
+static void mic_note(DWORD now)
+{
+    static int greeted;
+    static DWORD at;
+    static int told, on, in_lobby;
+    uint32_t gg = MEM32(0x4F3218), mode = gg ? MEM32(gg + 8) : 0;      /* 2 multiplayer, 3 the menus */
+    int loud = s_mic_loud != 0, lobby = mode == 3 && g_h2_screen_id == 14, entered = lobby && !in_lobby;
+    in_lobby = lobby;
+    if (!lobby && mode != 2 && !(mode == 3 && g_h2_screen_id == 6)) return;
+    if (!xbox_mic_mode()) { on = 0; greeted = 1; return; }      /* off: nothing to tell */
+    if (!greeted) {
+        greeted = 1;
+        if (!loud) { h2_mic_note(xbox_mic_mode()); return; }
+    }
+    if (loud ? told >= 3 || (on && now - at < 120000 && !entered) : !on) return;
+    at = now;
+    on = loud;
+    if (loud) told++;
+#if defined(H2_ANDROID)     /* Android has no microphone level to turn down */
+    note(loud ? T("Microphone too loud: nobody can hear you. Move away from the noise.")
+#else
+    note(loud ? T("Microphone too loud: nobody can hear you. Turn down its level or boost.")
+#endif
+              : T("Microphone level OK: others can hear you."));
+}
 int h2_maps_note(int *seq, char *out, size_t n)
 {
     LONG q = s_note_seq;
@@ -1248,6 +1285,7 @@ void h2_maps_frame(void)
     static DWORD sent;
     DWORD now = GetTickCount();
     if (!s_ready) return;
+    if (!h2_server_on()) mic_note(now);
 #ifndef H2_MAPS_NO_TR
     if (!h2_server_on()) voices_note(now);
 #endif
@@ -1302,6 +1340,7 @@ void h2_maps_start(void)
     }
     InterlockedExchange(&s_ready, 1);
     xbox_save_failed_hook = save_failed;
+    xbox_mic_loud_hook = mic_loud;
     nvlink_set_map_handler(heard);
 }
 

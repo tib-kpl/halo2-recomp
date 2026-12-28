@@ -122,7 +122,7 @@ static int s_nhits;
 static RECT s_quit_r[2];                                               /* NO, YES */
 
 /* The game's frame rate in the top-left corner of the picture (settings.ini [display] show_fps=1, or
- * RECOMP_DEBUG_FPS=1 in debug builds set by the dev launchers; all builds since 2026-12-20),
+ * RECOMP_DEBUG_FPS=1, set by the dev launchers; debug and capture builds only since 1.2.7),
  * updated twice a second -- green at 55+, yellow at 28+, red below. A small
  * layered window of its own, under the F1 menu, letting the mouse through. */
 extern uint32_t halo2_gpu_flip_count(void);
@@ -228,6 +228,9 @@ static void fps_tick(void)
 
 static void fps_create(HINSTANCE inst)
 {
+#if defined(H2_RELEASE) && !defined(H2_BUGCAPTURE)
+    (void)inst;         /* a player build has no counter */
+#else
     const char *e = getenv("RECOMP_DEBUG_FPS");
     char ini[MAX_PATH];
     WNDCLASSA wc;
@@ -243,6 +246,7 @@ static void fps_create(HINSTANCE inst)
     s_fps_hwnd = CreateWindowExA(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW,
                                  "Halo2NativeFps", "FPS", WS_POPUP, 0, 0, 16, 16, s_game, NULL, inst, NULL);
     fprintf(stderr, "[OVERLAY] FPS counter %s\n", s_fps_hwnd ? "on" : "could not be created");
+#endif
 }
 
 /* Notices (co-op: the other player left, the games went out of sync): one line of text in a dark box at the top
@@ -1643,13 +1647,14 @@ static void draw_settings(HDC hdc, int w, int h)
     } else {
         RECT art, help;
         int rx0 = x + ui_px(&f, 48), rx1 = x + ui_px(&f, 584), ry = y + ui_px(&f, 160), sel_id = -1;
+        int pitch = s_nids > 8 ? ui_px(&f, 424) / s_nids : ui_px(&f, 50);     /* a long tab stays above the help box */
         const char *why = NULL;
         for (i = 0; i < s_nids; i++) {
             RECT row;
             char val[64];
-            int id = s_ids[i], top = ry + i * ui_px(&f, 50), flags = 0;
+            int id = s_ids[i], top = ry + i * pitch, flags = 0;
             const char *off = row_off(id);
-            SetRect(&row, rx0, top, rx1, top + ui_px(&f, 42));
+            SetRect(&row, rx0, top, rx1, top + pitch - ui_px(&f, s_nids > 8 ? 5 : 8));
             s_row_r[i] = row;
             value_text(id, val, sizeof val);
             if (off) flags |= UI_ROW_OFF;

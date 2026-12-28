@@ -1575,9 +1575,30 @@ static uint32_t tex_lod_control(uint32_t control0, unsigned extra)
  * the GPU-command thread) were content uploaded before. When an entry goes, its own GPU texture
  * (not a hi-res or sharp-text copy) is parked under its exact content key, and an upload of the
  * same content takes it back instead of decoding again. Bounded by guest size (256 MB), least
- * recently parked first; cleared with the device. RECOMP_GPU_TEX_PARK=0 turns it off (test). */
+ * recently parked first; cleared with the device. RECOMP_GPU_TEX_PARK=0 turns it off (test). A GPU without BC holds
+ * them unpacked, 4 to 8 times that size: on a device with 2 GB or less the bound is 16 MB (2026-12-27: the campaign
+ * filled a 1.8 GB phone and its swap). RECOMP_GPU_TEX_PARK_MB sets it. */
 #define PARK_MAX 8192
-#define PARK_BUDGET ((size_t)256 << 20)
+static size_t park_budget(void)
+{
+    static size_t b;
+    if (!b) {
+        const char *e = getenv("RECOMP_GPU_TEX_PARK_MB");
+        long mb = e ? atol(e) : 0;
+        if (mb <= 0) {
+            mb = 256;
+#ifdef __ANDROID__
+            {
+                long pg = sysconf(_SC_PHYS_PAGES), sz = sysconf(_SC_PAGESIZE);
+                if (!vkr_has_bc() && pg > 0 && sz > 0 && (uint64_t)pg * (uint64_t)sz < (2200ull << 20)) mb = 16;
+            }
+#endif
+        }
+        b = (size_t)mb << 20;
+        if (mb != 256) fprintf(stderr, "[GPU-VK] unloaded textures kept: up to %ld MB\n", mb);
+    }
+    return b;
+}
 typedef struct {
     uint64_t key;
     VkrImage *tex;
@@ -1619,12 +1640,12 @@ static void park_clear(void)
 static int park_put(uint64_t key, VkrImage *tex, VkImageView srv, size_t bytes)
 {
     int i;
-    if (!key || !tex || !srv || !park_enabled() || bytes > PARK_BUDGET / 4)
+    if (!key || !tex || !srv || !park_enabled() || bytes > park_budget() / 4)
         return 0;
     for (i = 0; i < s_npark; i++)
         if (s_park[i].key == key)
             return 0;                   /* already parked: this copy goes */
-    while (s_npark && (s_npark == PARK_MAX || s_park_bytes + bytes > PARK_BUDGET)) {
+    while (s_npark && (s_npark == PARK_MAX || s_park_bytes + bytes > park_budget())) {
         int old = 0;
         for (i = 1; i < s_npark; i++)
             if (s_park[i].seq < s_park[old].seq)

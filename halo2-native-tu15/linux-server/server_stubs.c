@@ -37,6 +37,7 @@ __attribute__((weak)) void halo2_gpu_set_blur_zoomed(int zoomed) { (void)zoomed;
 __attribute__((weak)) void h2_mouse_live_menu(int live) { (void)live; }
 /* h2_keys.c (the games' keyboard): the control hook in the generated code, and the keyboard prompts' keys */
 __attribute__((weak)) void h2_keys_controls(uint32_t ctl, uint32_t pc) { (void)ctl; (void)pc; }
+__attribute__((weak)) void h2_keys_actions(uint32_t actions, uint32_t mask) { (void)actions; (void)mask; }
 __attribute__((weak)) const char *h2_keys_prompt_key(int which) { (void)which; return NULL; }
 __attribute__((weak)) long h2_keys_prompt_gen(void) { return 0; }
 __attribute__((weak)) void h2_mouse_screen_opened(uint32_t id) { (void)id; }   /* h2_diag.c: the START menu (#36) */

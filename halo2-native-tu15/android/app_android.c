@@ -265,6 +265,9 @@ int SDL_main(int argc, char **argv)
             fclose(f);
         }
     }
+    /* voice chat: a Communicator in player 1's controller; the microphone is off, and its permission not asked for,
+     * until the player turns it on (settings.txt mic_mode). RECOMP_USB_XBLC=0 in env.txt: none, tests. */
+    setenv("RECOMP_USB_XBLC", "hub", 0);
     if (!getenv("RECOMP_XBOX_MAC")) {
         /* each install its own System Link MAC. Without a console EEPROM the toolkit makes it from the host name
          * (nvnet.c xbox_ConsoleMac), and every Android device is "localhost": two phones looked like one machine,
@@ -324,6 +327,10 @@ int SDL_main(int argc, char **argv)
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    {
+        extern void vkr_android_driver(void);     /* src/gpu/vk/vk_core.c */
+        vkr_android_driver();
+    }
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_AUDIO | SDL_INIT_EVENTS) != 0) {
         fprintf(stderr, "[APP] SDL_Init: %s\n", SDL_GetError());
         return 1;

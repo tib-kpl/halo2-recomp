@@ -1,204 +1,204 @@
 # Halo 2 bots' starter memory for elongation
-runs 67
-minutes 162.0
-deaths 162
+runs 159
+minutes 324.8
+deaths 326
 falls 0
-stucks 41
+stucks 71
 push 0.00
 cover 0.00
-spot death 17.44 19.21 -13.59 1 -1
-spot ammo -2.55 -0.92 1.86 1 -1
-spot enemy -13.94 1.93 0.38 1020 -1
+spot death 14.82 0.93 -20.96 7 -1
+spot enemy -4.36 3.46 1.24 2864 -1
+spot enemy -13.89 1.84 0.38 1425 -1
 spot ammo 2.55 0.90 1.82 1 -1
 spot ammo -14.19 4.49 0.01 1 -1
 spot ammo -12.47 0.07 0.02 1 -1
 spot ammo -14.99 -3.29 -0.48 1 -1
 spot ammo -9.93 -6.31 1.02 1 -1
 spot ammo -7.45 2.97 0.01 1 -1
-spot enemy -11.99 -3.40 0.09 1164 -1
-spot enemy -4.91 -0.24 0.35 2019 -1
-spot enemy -14.31 -7.31 -0.13 640 -1
+spot enemy -11.67 -3.44 0.09 1942 -1
+spot enemy -4.87 -0.29 0.35 2864 -1
+spot enemy -14.29 -7.31 -0.13 712 -1
 spot ammo -13.99 -6.62 -0.49 1 -1
 spot ammo -5.58 -0.07 0.49 1 -1
-spot enemy 12.67 1.70 0.23 1090 -1
+spot enemy 12.28 1.66 0.23 1919 -1
 spot ammo 12.50 3.05 -0.49 1 -1
 spot ammo 14.20 -4.83 0.01 1 -1
 spot ammo 14.72 3.82 1.83 1 -1
-spot enemy -9.14 0.41 0.38 290 -1
-spot death -3.36 0.33 0.01 33 -1
-spot enemy -12.66 0.02 0.34 17 -1
-spot stuck -12.70 -4.65 -0.49 20 1
+spot enemy -9.15 0.43 0.38 347 -1
+spot death -3.37 0.32 0.01 44 -1
+spot enemy -12.98 -0.21 0.38 19 -1
+spot stuck -12.52 -4.94 -0.46 55 2
 spot ammo 6.06 -0.04 0.01 1 -1
 spot death 19.51 26.94 -12.91 1 -1
 spot ammo 12.52 0.02 0.02 1 -1
 spot ammo 15.01 3.30 -0.48 1 -1
 spot stuck -1.65 -0.51 0.01 25 0
 spot ammo -9.54 -7.08 -0.44 1 -1
-spot enemy 14.06 -3.60 0.37 482 -1
-spot death 7.47 -1.76 -0.00 21 -1
+spot enemy 14.06 -3.60 0.37 590 -1
+spot death 7.47 -1.76 -0.00 24 -1
 spot ammo 8.51 -1.15 0.33 1 -1
-spot enemy 4.88 -0.36 0.35 1106 -1
-spot enemy 8.43 -0.39 0.52 91 -1
+spot enemy 4.94 -0.21 0.35 1928 -1
+spot enemy 8.48 -0.25 0.56 115 -1
 spot ammo 16.07 -0.89 0.18 1 -1
 spot stuck -0.98 -3.49 2.23 9 0
 spot death 20.51 25.57 -12.84 1 -1
 spot stuck -9.11 -6.45 -0.49 2 0
-spot death -9.20 -4.87 -0.49 22 -1
+spot death -9.26 -4.91 -0.49 34 -1
 spot death 6.07 -0.58 -12.84 1 -1
 spot death 6.57 2.58 -13.10 1 -1
 spot death 4.90 2.08 -13.53 1 -1
 spot death 6.60 -3.99 -13.33 1 -1
-spot death 12.47 -0.38 0.01 31 -1
+spot death 12.47 -0.37 0.01 43 -1
 spot ammo 14.62 6.63 -0.49 1 -1
-spot death -2.71 1.97 -0.04 19 -1
-spot stuck -6.33 -0.64 0.01 4 0
+spot death -2.64 2.00 -0.04 31 -1
+spot stuck -6.33 -0.64 0.01 5 0
 spot ammo 12.77 5.76 -0.49 1 -1
 spot ammo 2.82 -1.87 0.49 1 -1
 spot stuck 12.53 -4.20 0.43 9 3
 spot ammo 9.34 -2.77 0.01 1 -1
-spot stuck 12.46 4.03 -0.49 17 2
-spot death 14.19 3.58 -0.47 16 -1
+spot stuck 12.42 4.05 -0.49 37 2
+spot death 14.19 3.58 -0.47 22 -1
 spot ammo -3.45 2.14 0.02 1 -1
-spot death -12.06 2.00 0.40 21 -1
+spot death -12.05 2.02 0.38 29 -1
 spot stuck -11.00 4.32 0.75 1 -1
-spot death 5.40 1.78 -0.02 35 -1
-spot death -8.38 2.34 -0.02 34 -1
-spot death -11.02 -6.80 -0.49 6 -1
+spot death 5.48 1.74 -0.02 79 -1
+spot death -8.36 2.35 -0.02 39 -1
+spot death -11.11 -6.77 -0.41 11 -1
 spot death 18.51 29.00 -12.40 1 -1
 spot death 26.95 -15.75 -13.01 1 -1
-spot enemy 9.25 5.73 0.44 203 -1
-spot death -10.19 2.77 0.01 19 -1
+spot enemy 9.37 5.78 0.43 271 -1
+spot death -10.21 2.76 0.01 22 -1
 spot ammo 1.20 4.16 2.28 1 -1
 spot ammo -1.63 -5.96 2.27 1 -1
-spot death 10.19 2.40 -0.15 32 -1
-spot death -0.46 2.96 0.29 12 -1
-spot stuck -9.59 -0.04 0.01 20 1
+spot death 10.20 2.33 -0.15 64 -1
+spot death -0.49 2.94 0.26 27 -1
+spot stuck -9.59 0.01 0.01 22 1
 spot ammo 5.06 -3.11 0.01 1 -1
 spot ammo 9.61 6.34 -0.45 1 -1
-spot death 2.86 -1.11 -0.02 34 -1
+spot death 2.86 -1.12 -0.02 47 -1
 spot ammo 1.14 -3.23 0.07 1 -1
 spot stuck 1.29 3.85 1.82 8 2
-spot death 4.77 -1.97 -0.03 27 -1
+spot death 4.77 -1.95 -0.03 43 -1
 spot ammo 4.30 -1.81 0.13 1 -1
-spot stuck 16.24 -3.58 0.01 1 -1
+spot stuck 16.24 -3.58 0.01 1 0
 spot ammo -5.65 3.10 0.01 1 -1
-spot stuck -7.88 -2.18 -0.01 36 1
-spot death -4.39 2.01 0.02 42 -1
+spot stuck -7.89 -2.18 -0.01 40 2
+spot death -4.42 2.01 0.03 52 -1
 spot ammo -2.00 2.72 0.01 1 -1
-spot stuck -13.54 -8.10 -0.49 10 1
-spot enemy -2.73 -7.11 1.97 75 -1
-spot death -13.11 -8.03 -0.49 6 -1
-spot death 14.42 -5.67 0.05 15 -1
+spot stuck -13.57 -8.02 -0.49 29 1
+spot enemy -2.71 -6.55 1.98 125 -1
+spot death -13.25 -8.04 -0.49 10 -1
+spot death 14.42 -5.67 0.05 17 -1
 spot ammo -16.13 0.57 0.01 1 -1
-spot death -3.79 -1.95 -0.03 46 -1
-spot death -13.93 -3.30 -0.34 34 -1
-spot death -13.60 -0.36 0.18 42 -1
-spot death 14.08 7.07 -0.49 13 -1
-spot death 16.23 1.28 -0.32 3 -1
-spot death -1.44 -0.38 0.01 20 -1
+spot death -3.80 -1.92 -0.02 72 -1
+spot death -13.91 -3.26 -0.33 45 -1
+spot death -13.56 -0.36 0.18 54 -1
+spot death 14.08 7.07 -0.49 16 -1
+spot death 16.23 1.28 -0.32 5 -1
+spot death -1.44 -0.48 0.03 33 -1
 spot stuck -16.32 3.43 0.01 2 0
 spot ammo -1.46 2.71 1.55 1 -1
-spot stuck 12.61 8.11 -0.49 3 -1
+spot stuck 12.61 8.11 -0.49 4 -1
 spot death 12.82 5.73 -0.49 1 -1
 spot stuck 3.40 -3.11 0.01 2 0
-spot stuck 14.44 5.71 -0.49 2 0
-spot death 13.58 0.91 0.03 30 -1
+spot stuck 14.44 5.71 -0.49 4 0
+spot death 13.61 0.93 0.03 39 -1
 spot stuck -14.75 5.53 0.05 3 1
-spot death -13.81 4.59 0.02 19 -1
-spot death -15.27 -6.79 -0.49 11 -1
-spot enemy 0.46 2.73 1.24 621 -1
-spot death 13.87 -1.82 -0.04 14 -1
-spot death -12.64 -4.30 -0.49 22 -1
-spot death 9.67 -2.22 -0.03 11 -1
-spot death -11.48 -1.56 -0.04 39 -1
-spot enemy -8.33 -7.25 -0.13 453 -1
-spot stuck 13.90 2.30 0.01 15 0
-spot death 3.34 1.06 0.01 29 -1
+spot death -13.81 4.59 0.02 22 -1
+spot death -15.30 -6.78 -0.49 18 -1
+spot enemy 0.44 2.70 1.20 1018 -1
+spot death 13.87 -1.82 -0.04 17 -1
+spot death -12.69 -4.35 -0.49 29 -1
+spot death 9.67 -2.22 -0.03 16 -1
+spot death -11.44 -1.61 -0.05 57 -1
+spot enemy -8.33 -7.25 -0.13 479 -1
+spot stuck 13.90 2.30 0.01 20 0
+spot death 3.27 1.10 0.03 52 -1
 spot ammo -10.86 -4.09 -0.49 1 -1
-spot stuck 4.45 0.59 0.01 4 1
-spot enemy -16.71 -1.81 -0.13 10 -1
-spot enemy 14.43 6.72 -0.11 105 -1
-spot death 8.88 7.76 -0.49 7 -1
+spot stuck 4.45 0.59 0.01 5 1
+spot enemy -16.71 -1.81 -0.13 11 -1
+spot enemy 14.44 6.73 -0.11 143 -1
+spot death 8.88 7.76 -0.49 9 -1
 spot death -14.82 5.61 0.01 3 -1
-spot death 9.74 -0.56 0.01 6 -1
-spot enemy 10.63 -5.64 1.31 30 -1
+spot death 9.81 -0.44 0.01 10 -1
+spot enemy 10.63 -5.64 1.31 44 -1
 spot ammo 5.63 2.96 0.01 1 -1
 spot ammo -8.95 -0.80 0.01 1 -1
-spot death -5.92 0.07 0.01 35 -1
-spot death 13.03 -4.80 0.05 6 -1
-spot death 8.27 1.97 -0.04 32 -1
-spot enemy -0.05 -2.19 0.43 237 -1
-spot death 11.70 -2.16 -0.02 7 -1
-spot death -9.83 -2.82 -0.35 22 -1
+spot death -5.94 -0.12 0.01 56 -1
+spot death 13.03 -4.80 0.05 7 -1
+spot death 8.17 1.89 -0.04 70 -1
+spot enemy -0.03 -2.12 0.45 374 -1
+spot death 11.70 -2.16 -0.02 8 -1
+spot death -9.88 -2.81 -0.32 54 -1
 spot ammo 8.87 1.70 0.34 1 -1
-spot death 11.66 1.18 -0.02 16 -1
-spot enemy 2.14 8.25 2.20 74 -1
-spot death -0.22 -1.79 -0.04 21 -1
+spot death 11.60 1.14 -0.02 26 -1
+spot enemy 2.10 8.27 2.21 83 -1
+spot death -0.15 -1.82 -0.04 38 -1
 spot stuck 8.22 6.99 -0.10 2 0
 spot death 81.11 -168.92 0.07 1 -1
 spot ammo -4.78 -7.45 0.88 1 -1
 spot death 58.00 -119.04 1.53 1 -1
 spot stuck 4.22 2.99 0.01 3 0
-spot death 1.68 1.45 -0.03 11 -1
+spot death 1.63 1.55 -0.03 36 -1
 spot death 56.26 -119.33 1.46 1 -1
 spot death 40.16 -74.42 -2.89 1 -1
-spot death -5.87 -1.81 -0.00 35 -1
+spot death -5.88 -1.84 0.00 58 -1
 spot ammo -14.60 -0.36 0.01 1 -1
 spot ammo -9.87 0.67 0.01 1 -1
 spot enemy -2.20 -2.48 1.08 49 -1
 spot death -2.58 -3.12 -13.49 1 -1
 spot ammo 16.34 1.38 -2.91 1 -1
-spot stuck -12.19 3.62 0.01 7 0
+spot stuck -12.20 3.61 0.01 9 1
 spot stuck -15.04 -4.54 -0.49 4 0
 spot stuck -1.16 0.21 1.82 1 -1
-spot stuck 2.76 -0.18 0.01 13 0
+spot stuck 2.76 -0.18 0.01 14 0
 spot stuck -1.70 -7.18 1.82 5 0
 spot stuck -6.13 -2.32 0.00 15 2
 spot death -16.00 3.59 0.01 5 -1
-spot death 17.81 1.32 -2.87 12 -1
-spot death -8.23 -1.11 -0.02 27 -1
-spot death -7.38 1.07 0.01 7 -1
-spot death -12.21 0.51 0.01 3 -1
+spot death 17.81 1.35 -2.87 42 -1
+spot death -8.24 -1.10 -0.02 61 -1
+spot death -7.38 1.07 0.01 8 -1
+spot death -12.21 0.51 0.01 5 -1
 spot ammo -4.78 -3.19 0.02 1 -1
 spot stuck 15.02 3.19 -0.49 5 0
 spot ammo -0.26 0.15 0.06 1 -1
-spot stuck 9.81 -0.29 0.01 6 -1
-spot stuck -15.14 -8.00 -0.49 2 1
-spot enemy -10.97 5.13 1.12 18 -1
+spot stuck 9.81 -0.29 0.01 10 -1
+spot stuck -15.17 -8.03 -0.49 4 1
+spot enemy -10.90 5.19 1.15 32 -1
 spot ammo -11.09 5.37 1.16 1 -1
-spot stuck 9.06 3.47 -0.49 9 0
-spot death -2.57 -7.83 1.81 4 -1
+spot stuck 9.06 3.47 -0.49 12 0
+spot death -2.57 -7.83 1.81 7 -1
 spot ammo -17.54 -2.06 -2.72 1 -1
 spot death -14.85 2.39 0.01 5 -1
 spot death -15.73 -1.87 -0.04 35 -1
-spot stuck 12.10 2.12 -0.04 3 0
-spot death 5.81 -0.49 0.01 29 -1
-spot death 2.24 -2.83 0.01 23 -1
-spot death -3.40 -4.02 -22.63 1 -1
-spot death -13.33 -1.16 -20.52 3 -1
+spot stuck 12.10 2.12 -0.04 5 0
+spot death 5.79 -0.48 0.01 37 -1
+spot death 2.24 -2.83 0.01 27 -1
+spot death -3.40 -4.02 -22.63 6 -1
+spot death -13.33 -1.16 -20.52 6 -1
 spot stuck -3.95 0.51 0.01 3 0
-spot death -10.49 -2.23 -21.92 1 -1
-spot death 9.57 -0.54 -21.56 1 -1
-spot death 1.38 -0.54 0.01 4 -1
-spot death 16.23 -3.62 0.01 8 -1
+spot death -10.49 -2.23 -21.92 7 -1
+spot death 9.57 -0.54 -21.56 2 -1
+spot death 1.36 -0.81 -0.00 4 -1
+spot death 16.23 -3.62 0.01 11 -1
 spot stuck 7.19 -0.54 0.01 3 0
 spot death 41.37 -69.36 -1.37 1 -1
 spot death 89.08 -160.61 -2.37 1 -1
-spot death -7.77 -7.56 -0.34 5 -1
-spot death -7.18 -5.10 -22.63 3 -1
-spot death 10.33 4.68 -22.46 4 -1
+spot death -7.79 -7.64 -0.35 8 -1
+spot death -7.18 -5.10 -22.63 6 -1
+spot death 10.33 4.68 -22.46 6 -1
 spot death 5.03 6.54 -22.49 3 -1
-spot death 10.38 4.26 -0.49 12 -1
+spot death 10.49 4.29 -0.44 20 -1
 spot death 11.56 3.32 -0.49 1 -1
-spot stuck 1.31 0.29 0.01 4 -1
+spot stuck 1.31 0.29 0.01 5 -1
 spot death -14.37 -5.12 -0.49 18 -1
 spot death 1.79 6.46 -22.62 1 -1
 spot stuck -9.22 -3.91 -0.49 14 2
-spot death -17.64 -1.81 -2.89 28 -1
+spot death -17.50 -1.78 -2.89 70 -1
 spot death 1.75 3.07 0.01 19 -1
 spot death -12.19 3.62 0.01 11 -1
 spot stuck -9.49 -2.08 -0.04 19 3
-spot stuck 12.56 5.71 0.25 10 1
+spot stuck 12.56 5.71 0.25 22 1
 spot human -13.00 -2.98 0.18 73 -1
 spot human -10.55 0.01 0.34 73 -1
 spot human -5.89 -0.95 0.34 73 -1
@@ -211,33 +211,33 @@ spot human_kill -4.72 2.24 0.35 2 -1
 spot human 14.08 -3.06 0.77 86 -1
 spot human 10.23 6.66 -0.01 26 -1
 spot human 10.25 1.70 0.31 86 -1
-spot death 9.37 6.21 -0.49 5 -1
+spot death 9.49 6.21 -0.49 9 -1
 spot human_kill 9.75 5.91 -0.15 2 -1
 spot human_kill 8.34 1.72 0.30 2 -1
 spot human 14.00 3.72 -0.15 3 -1
 spot death -13.16 -1.80 -0.04 19 -1
 spot death 5.76 8.51 -2.24 1 -1
-spot death -9.79 0.82 0.01 6 -1
+spot death -9.84 0.72 0.06 8 -1
 spot human 0.73 -2.84 2.18 1 -1
 spot death 14.53 5.30 -0.49 12 -1
 spot human_kill 13.98 -1.53 0.35 6 -1
-spot stuck -14.60 -2.04 -0.04 13 1
+spot stuck -14.67 -2.05 -0.04 18 1
 spot human_kill 13.60 4.89 -0.17 1 -1
 spot death 101.67 -158.14 0.08 1 -1
 spot death 47.68 -77.14 -2.06 1 -1
 spot death 45.49 -70.11 -1.13 1 -1
-spot death -7.10 -3.00 0.01 4 -1
+spot death -7.13 -2.97 0.01 9 -1
 spot death -2.98 6.46 -1.59 1 -1
 spot death 3.38 7.76 -1.17 1 -1
 spot death -8.11 8.30 1.18 1 -1
-spot death 12.96 2.32 0.03 1 -1
+spot death 12.96 2.32 0.03 2 -1
 spot stuck 16.20 -0.91 0.01 2 -1
 spot death -6.37 -13.82 -0.23 1 -1
 spot human_kill -2.27 -1.46 0.32 4 -1
 spot death 6.51 -9.82 -0.23 1 -1
 spot human_kill -11.18 -1.04 0.33 4 -1
 spot death 9.22 -7.25 2.12 1 -1
-spot death -5.75 2.76 0.01 19 -1
+spot death -5.77 2.76 0.01 24 -1
 spot human_kill 0.21 2.37 0.33 4 -1
 spot ammo 7.51 2.34 0.48 1 -1
 spot ammo -9.16 2.54 0.01 1 -1
@@ -246,12 +246,12 @@ spot human_kill -14.18 -4.45 -0.14 3 -1
 spot death 4.85 -21.20 4.48 1 -1
 spot ammo -12.48 -3.69 0.20 1 -1
 spot human_kill -14.42 3.49 0.36 1 -1
-spot stuck -12.64 -6.42 -0.49 9 1
+spot stuck -12.61 -6.48 -0.49 15 1
 spot death -1.43 1.51 -10.39 1 -1
 spot death -1.10 8.59 -12.88 2 -1
 spot death -0.77 -2.81 -10.39 1 -1
 spot death -0.31 4.36 -11.89 1 -1
-spot stuck -2.47 -3.22 0.01 3 -1
+spot stuck -2.47 -3.22 0.01 4 1
 spot death -3.64 2.84 -2.55 1 -1
 spot death -6.08 3.71 -2.77 1 -1
 spot stuck 14.61 -5.63 0.01 2 0
@@ -259,40 +259,40 @@ spot human_kill 3.26 -2.66 0.33 3 -1
 spot stuck -7.51 1.11 0.01 3 0
 spot stuck 10.43 5.34 -0.49 1 0
 spot ammo 5.53 7.76 0.60 1 -1
-spot death 5.98 7.24 0.40 1 -1
+spot death 5.98 7.24 0.40 2 -1
 spot human -15.45 -6.64 -0.17 1 -1
 spot human_kill 13.92 1.94 0.29 2 -1
 spot human_kill -8.79 -5.16 1.47 1 -1
 spot death 10.52 7.18 -0.49 5 -1
 spot death -7.76 3.21 -3.00 1 -1
 spot death -0.62 1.59 -2.58 1 -1
-spot stuck -2.35 2.62 0.01 1 -1
+spot stuck -2.35 2.62 0.01 1 0
 spot death 16.30 -0.92 0.01 2 -1
-spot death -2.66 6.50 -21.45 3 -1
+spot death -2.66 6.50 -21.45 4 -1
 spot death 46.40 -150.92 4.26 1 -1
 spot death 96.85 -162.36 -2.86 1 -1
 spot death 73.37 -98.28 2.33 1 -1
 spot death -0.51 4.92 1.82 1 -1
 spot death 43.49 -72.64 -2.10 1 -1
 spot death 37.94 -82.01 -0.29 1 -1
-spot death -10.03 -1.01 0.01 2 -1
-spot death 0.11 0.67 0.48 9 -1
-spot death -9.31 -8.11 -0.49 2 -1
+spot death -9.88 -1.16 0.18 7 -1
+spot death 0.11 0.67 0.48 12 -1
+spot death -9.58 -8.10 -0.49 3 -1
 spot ammo 3.79 3.32 0.01 1 -1
 spot death 87.02 -166.57 -0.92 1 -1
 spot ammo -1.31 5.09 1.83 1 -1
-spot stuck 10.15 1.86 -0.04 1 0
+spot stuck 10.15 1.86 -0.04 2 0
 spot death 3.94 -21.39 2.32 1 -1
 spot stuck -1.01 1.08 0.01 2 1
-spot death -11.04 -4.37 -0.49 3 -1
-spot stuck 8.11 2.33 0.01 3 -1
+spot death -11.08 -4.37 -0.37 8 -1
+spot stuck 8.11 2.33 0.01 8 -1
 spot death 1.90 4.73 1.82 2 -1
 spot death 5.30 -7.26 3.05 1 -1
 spot death 1.91 11.99 0.90 1 -1
-spot stuck -7.21 -8.44 -0.01 14 -1
-spot stuck -11.35 -4.50 0.38 2 1
+spot stuck -7.21 -8.44 -0.01 15 -1
+spot stuck -11.35 -4.50 0.38 3 1
 spot death 7.52 8.51 -0.01 1 -1
-spot death -10.04 4.68 1.08 1 -1
+spot death -10.04 4.68 1.08 2 -1
 spot death -1.86 -11.74 -0.23 1 -1
 spot human -9.53 -8.08 -0.14 2 -1
 spot death -5.51 4.82 -0.23 1 -1
@@ -302,27 +302,27 @@ spot death 0.35 14.49 0.90 1 -1
 spot death 2.50 -3.34 3.05 1 -1
 spot death 2.18 -8.08 3.08 1 -1
 spot death -2.06 -20.58 3.04 2 -1
-spot death 3.36 2.61 0.01 17 -1
-spot stuck -11.48 -0.68 0.01 20 1
-spot enemy 5.36 3.35 2.18 2 -1
-spot stuck -7.77 -6.99 0.11 1 -1
-spot enemy -8.13 -3.81 2.17 4 -1
-spot death -2.45 -2.90 0.18 19 -1
+spot death 3.37 2.61 0.01 19 -1
+spot stuck -11.48 -0.74 0.01 24 1
+spot enemy 5.25 3.41 2.17 5 -1
+spot stuck -7.77 -6.99 0.11 1 2
+spot enemy -8.08 -3.76 2.16 5 -1
+spot death -2.40 -2.91 0.17 24 -1
 spot death -1.83 8.63 0.70 1 -1
 spot death -2.23 5.84 0.71 1 -1
 spot death -3.26 -4.77 3.05 1 -1
 spot death 6.17 -2.69 0.01 4 -1
 spot death 3.09 12.87 1.37 1 -1
 spot death 1.73 -18.58 3.04 1 -1
-spot stuck -12.53 -2.38 -0.02 8 0
+spot stuck -12.53 -2.38 -0.02 12 0
 spot stuck -13.79 -5.44 -0.49 1 1
 spot death 0.58 9.29 0.81 1 -1
-spot death 14.73 -3.05 0.01 1 -1
+spot death 14.68 -3.51 0.01 2 -1
 spot death -0.15 -2.84 3.05 1 -1
 spot death 6.60 -17.11 3.04 1 -1
 spot death -16.32 1.13 0.01 3 -1
 spot stuck 4.86 3.49 1.82 1 -1
-spot stuck 8.14 0.69 0.01 2 -1
+spot stuck 8.14 0.69 0.01 2 0
 spot death 3.21 -2.93 -10.73 1 -1
 spot ammo 3.92 -5.45 1.84 1 -1
 spot death 8.31 -6.49 -11.59 1 -1
@@ -336,8 +336,8 @@ spot death 0.57 -5.18 -19.45 1 -1
 spot death 8.68 4.49 -0.49 1 -1
 spot stuck -12.91 5.63 0.19 1 -1
 spot death 15.29 8.09 -0.49 1 -1
-spot death -5.93 3.71 -22.42 1 -1
-spot death 5.02 0.84 -22.54 1 -1
+spot death -6.31 3.66 -22.37 5 -1
+spot death 5.02 0.84 -22.54 4 -1
 spot ammo -1.05 -4.42 2.26 1 -1
 spot ammo -8.26 -7.80 -0.03 1 -1
 spot ammo 1.54 7.90 1.82 1 -1
@@ -352,28 +352,28 @@ spot ammo -12.30 -7.39 -0.49 1 -1
 spot ammo 1.05 -1.66 0.41 1 -1
 spot death -8.50 5.30 1.62 1 -1
 spot human_kill -5.77 4.40 2.18 1 -1
-spot death 4.13 -3.94 -22.06 2 -1
+spot death 4.45 -3.93 -21.96 6 -1
 spot death -1.74 3.70 -13.50 1 -1
 spot death -0.15 3.89 -28.47 1 -1
 spot death 7.21 -1.69 -10.59 1 -1
-spot death 8.74 -4.10 -22.11 1 -1
+spot death 8.91 -3.73 -22.09 3 -1
 spot death -1.31 0.90 1.82 1 -1
-spot death 1.70 -3.88 -22.51 1 -1
+spot death 1.34 -3.58 -22.53 4 -1
 spot death 5.42 3.22 -22.61 1 -1
 spot death -4.17 2.48 1.62 1 -1
-spot stuck 11.34 -0.60 0.01 3 -1
+spot stuck 11.34 -0.60 0.01 12 0
 spot death -3.08 13.94 4.20 1 -1
 spot death -14.28 1.00 0.01 1 -1
-spot death -7.59 -3.12 -22.49 3 -1
-spot team_alone 7.37 1.96 -0.04 4 -1
+spot death -7.59 -3.12 -22.49 6 -1
+spot team_alone 7.71 1.82 -0.03 16 -1
 spot death 7.04 0.92 0.01 6 -1
-spot team_alone -7.65 -0.88 0.20 7 -1
-spot team_alone -17.82 -2.11 -2.94 6 -1
+spot team_alone -7.37 -1.05 0.18 13 -1
+spot team_alone -17.66 -2.02 -2.92 12 -1
 spot death -16.40 -1.28 -3.34 3 -1
-spot death 13.63 1.96 -21.65 4 -1
-spot death -2.42 0.77 -22.53 1 -1
-spot death -8.83 1.26 -21.51 2 -1
-spot death -12.03 0.65 -21.08 2 -1
+spot death 13.63 1.96 -21.65 7 -1
+spot death -2.42 0.77 -22.53 3 -1
+spot death -8.83 1.26 -21.51 4 -1
+spot death -12.03 0.65 -21.08 5 -1
 spot death -22.09 0.51 -22.61 1 -1
 spot ammo 1.29 3.02 0.01 1 -1
 spot ammo -1.29 -3.07 0.01 1 -1
@@ -381,20 +381,20 @@ spot ammo -6.87 -3.04 0.01 1 -1
 spot death 13.77 3.22 -22.01 2 -1
 spot death 14.83 5.58 -22.39 8 -1
 spot death 18.80 -6.76 -21.82 3 -1
-spot stuck -12.30 0.98 0.00 24 1
+spot stuck -12.30 0.98 0.00 26 1
 spot stuck -14.41 1.16 -0.01 12 1
-spot stuck -6.13 -7.19 0.34 2 -1
+spot stuck -6.13 -7.19 0.34 3 -1
 spot death 12.67 -3.73 -22.38 1 -1
-spot stuck -10.98 -2.49 -0.09 9 1
-spot death 13.89 -0.54 -21.34 3 -1
+spot stuck -10.98 -2.49 -0.09 11 1
+spot death 13.61 -0.50 -21.39 4 -1
 spot death 15.62 -4.46 -20.54 1 -1
 spot death 13.00 4.99 -22.52 3 -1
 spot stuck -13.41 -0.49 0.01 2 -1
 spot death 15.54 -2.88 -20.27 1 -1
 spot death -8.58 9.11 -21.77 1 -1
 spot death -7.85 6.75 -22.09 3 -1
-spot death -18.74 0.74 -22.03 3 -1
-spot team_alone -5.68 -1.23 0.05 7 -1
+spot death -18.74 0.74 -22.03 5 -1
+spot team_alone -5.68 -1.23 0.05 13 -1
 spot death 13.94 7.27 -22.45 1 -1
 spot team_alone 13.94 7.27 -22.45 1 -1
 spot death 3.83 14.60 -22.09 1 -1
@@ -402,83 +402,140 @@ spot team_alone -3.91 -2.14 -0.03 3 -1
 spot death 2.61 8.52 -22.35 1 -1
 spot death -0.80 9.21 -21.66 2 -1
 spot team_alone -0.80 9.21 -21.66 1 -1
-spot team_alone -8.72 -5.37 -0.49 1 -1
+spot team_alone -8.72 -5.37 -0.49 5 -1
 spot death -10.53 6.19 -22.53 4 -1
-spot death -8.03 3.58 -22.36 3 -1
-spot team_alone 17.03 1.57 -2.67 6 -1
+spot death -8.03 3.58 -22.36 5 -1
+spot team_alone 17.03 1.57 -2.67 12 -1
 spot team_alone -8.85 6.52 -22.22 4 -1
-spot stuck -4.85 -3.21 0.01 2 -1
+spot stuck -4.85 -3.21 0.01 2 2
 spot team_alone -8.45 2.14 -0.04 6 -1
-spot team_alone -0.37 -1.94 -0.04 3 -1
+spot team_alone -0.37 -1.94 -0.04 5 -1
 spot death 1.46 3.67 -22.42 1 -1
 spot death -16.69 3.00 -21.97 3 -1
 spot team_alone -11.71 5.99 -22.53 3 -1
-spot death 20.95 1.19 -22.01 2 -1
-spot death 0.44 7.63 -22.58 2 -1
-spot death 18.27 2.77 -21.27 2 -1
-spot team_alone 19.29 1.99 -21.62 2 -1
+spot death 20.95 1.19 -22.01 3 -1
+spot death 0.44 7.63 -22.58 3 -1
+spot death 18.27 2.77 -21.27 3 -1
+spot team_alone 19.29 1.99 -21.62 4 -1
 spot death 4.37 1.57 1.37 2 -1
-spot team_alone 2.58 2.29 0.01 3 -1
+spot team_alone 2.58 2.29 0.01 4 -1
 spot team_alone 9.83 5.95 -21.98 1 -1
 spot death -5.32 7.04 -21.64 2 -1
 spot team_alone 15.97 4.79 -22.17 1 -1
 spot team_alone -0.81 2.57 0.01 2 -1
 spot death -11.23 4.00 -22.26 2 -1
-spot team_alone 12.79 -2.75 0.01 2 -1
-spot team_alone 11.53 0.84 0.01 2 -1
-spot death -14.56 5.07 -22.15 1 -1
-spot team_alone -14.56 5.07 -22.15 1 -1
+spot team_alone 13.25 -3.06 0.01 6 -1
+spot team_alone 11.53 0.84 0.01 12 -1
+spot death -14.56 5.07 -22.15 2 -1
+spot team_alone -14.56 5.07 -22.15 2 -1
 spot team_alone -4.89 1.60 -0.04 1 -1
 spot death -10.54 8.08 -22.02 1 -1
 spot team_alone 7.52 -1.59 -0.04 3 -1
 spot death 22.79 -0.14 -22.16 1 -1
-spot death 8.73 -6.87 -22.37 1 -1
-spot death 6.76 6.00 -22.25 1 -1
+spot death 8.73 -6.87 -22.37 2 -1
+spot death 6.76 6.00 -22.25 4 -1
 spot team_alone 6.76 6.00 -22.25 1 -1
-spot stuck 3.58 -1.45 -0.04 1 -1
-spot death 6.58 3.15 0.01 2 -1
-spot team_alone -17.67 3.37 -21.94 1 -1
-spot stuck -0.53 -2.20 -0.01 1 1
+spot stuck 3.58 -1.45 -0.04 1 0
+spot death 6.58 3.15 0.01 5 -1
+spot team_alone -17.67 3.37 -21.94 2 -1
+spot stuck -0.53 -2.20 -0.01 3 1
 spot death 12.14 3.38 -21.63 1 -1
 spot stuck -16.31 1.04 0.01 1 -1
-spot death 7.77 3.32 -22.45 2 -1
+spot death 7.77 3.32 -22.45 4 -1
 spot death -12.61 5.78 -22.48 1 -1
-spot stuck -10.48 -5.56 -0.49 1 -1
-spot death 8.11 1.12 -21.70 1 -1
-spot death -9.07 -2.73 -22.38 1 -1
-spot death -10.59 -5.35 -22.33 1 -1
-spot team_alone -6.99 -5.21 -22.63 1 -1
-spot death -13.30 -4.74 -21.76 1 -1
-spot stuck -11.38 -7.95 0.40 1 -1
-spot death -4.16 1.33 -22.00 1 -1
-spot team_alone -4.53 0.43 -21.85 2 -1
-spot death -15.25 3.64 -21.94 1 -1
-spot death -5.74 1.09 -21.63 1 -1
-spot team_alone -12.88 0.87 -20.59 1 -1
-spot stuck 0.10 1.82 0.85 1 -1
-spot stuck 5.98 7.28 0.40 1 -1
-spot team_alone -13.55 -2.14 -0.04 1 -1
-spot team_alone 9.54 7.03 -0.49 1 -1
-spot death -4.90 -0.47 -21.71 1 -1
+spot stuck -10.48 -5.56 -0.49 2 1
+spot death 7.89 1.07 -21.77 8 -1
+spot death -9.07 -2.73 -22.38 3 -1
+spot death -10.71 -4.94 -22.30 3 -1
+spot team_alone -6.99 -5.21 -22.63 2 -1
+spot death -13.30 -4.74 -21.76 3 -1
+spot stuck -11.31 -7.52 -0.05 3 1
 spot death -9.40 -0.66 -21.67 1 -1
+spot death -3.87 0.31 -22.04 3 -1
+spot team_alone -4.53 0.43 -21.85 3 -1
+spot death -15.25 3.64 -21.94 1 -1
+spot death -5.74 1.09 -21.63 3 -1
+spot team_alone -12.88 0.87 -20.59 4 -1
+spot stuck 0.10 1.82 0.85 1 0
+spot stuck 5.98 7.28 0.40 3 -1
+spot team_alone -13.18 -1.76 -0.03 6 -1
+spot team_alone 9.54 7.03 -0.49 2 -1
+spot death -4.90 -0.47 -21.71 2 -1
+spot death -13.80 1.01 -20.46 4 -1
+spot death 18.93 -0.06 -21.27 1 -1
+spot death -5.84 -7.88 0.46 1 -1
+spot death -17.09 -0.66 -21.82 4 -1
+spot death 0.26 -3.27 -22.59 1 -1
+spot death -1.72 -1.54 -22.63 2 -1
+spot death 15.90 -0.37 -20.24 2 -1
+spot team_alone 15.66 -0.31 -20.25 2 -1
+spot death 1.38 2.01 -22.93 1 -1
+spot team_alone -4.59 4.75 -22.44 1 -1
+spot death 13.70 -6.04 -22.63 1 -1
+spot team_alone 14.37 3.22 -0.49 1 -1
+spot team_alone -2.36 -4.87 -22.63 2 -1
+spot death 18.64 -2.11 -21.18 1 -1
+spot team_alone 18.64 -2.11 -21.18 1 -1
+spot team_alone -10.36 -2.66 -0.13 1 -1
+spot death 6.60 -5.21 -22.03 2 -1
+spot death -17.04 1.43 -21.17 2 -1
+spot death -15.57 -3.28 -21.46 1 -1
+spot death 5.81 -2.84 -22.21 2 -1
+spot death -4.87 -3.10 -22.42 3 -1
+spot stuck -10.59 2.32 0.01 1 -1
+spot death -2.24 -4.35 1.82 2 -1
+spot team_alone 11.36 4.47 -0.49 2 -1
+spot enemy 16.68 2.13 0.19 2 -1
+spot stuck 10.63 -2.94 0.01 1 -1
+spot death 10.74 0.68 -21.56 3 -1
+spot team_alone 10.74 0.68 -21.56 1 -1
+spot death 9.49 1.02 0.01 1 -1
+spot death -11.70 -3.48 -21.82 2 -1
+spot death 7.64 -8.74 -22.47 1 -1
+spot team_alone 6.05 -4.37 -21.57 1 -1
+spot death -5.64 1.44 0.73 1 -1
+spot death 10.72 -6.48 -22.63 1 -1
+spot team_alone 10.72 -6.48 -22.63 1 -1
+spot death -8.69 -3.51 0.51 1 -1
+spot death -1.26 -3.96 -22.63 3 -1
+spot death -4.53 -0.99 0.97 1 -1
+spot death -5.02 -9.85 -22.63 2 -1
+spot enemy 5.90 7.89 0.77 1 -1
+spot death 17.47 -0.96 -20.59 1 -1
+spot death 13.33 -2.44 -21.76 1 -1
+spot death -3.63 -6.72 -22.56 1 -1
+spot death -12.82 -5.96 0.30 1 -1
+spot death -6.82 -7.39 -22.63 1 -1
+spot death 7.83 -0.82 -21.64 1 -1
+spot death -2.38 -5.12 -22.63 1 -1
+spot death -6.90 -0.71 -21.64 1 -1
+spot stuck -8.79 -3.30 1.82 1 -1
+spot death 7.62 -3.86 -21.69 1 -1
+spot death 1.16 0.30 -22.85 2 -1
+spot team_alone 14.55 0.18 0.01 1 -1
+spot team_alone -14.94 -6.12 -0.49 1 -1
+spot death -15.58 -1.47 -21.10 1 -1
+spot team_alone -15.58 -1.47 -21.10 1 -1
+spot death 5.28 -7.01 -21.41 1 -1
+spot stuck 14.81 0.50 0.01 1 -1
 vside E693051E 0 0 0 0 0 0 1 0 0
 vside E67F050A 0 0 0 0 0 0 1 0 0
-vvalue E4960321 13.91 199.5
-vvalue E77305FE 8.87 112.3
-vvalue E8780703 8.09 81.4
-vvalue E6960521 0.40 16.4
-vvalue E80B0696 5.68 71.5
-vvalue E44702D2 5.63 62.1
-vvalue E62E04B9 3.11 30.8
-vvalue E74605D1 7.91 73.6
-vvalue E701058C 19.16 134.3
-vvalue E66404EF 4.46 100.7
-vvalue E2DB0166 27.24 388.7
-vvalue E192001D 9.01 67.7
-vvalue E82906B4 33.18 345.7
-vvalue EA1F08AA 0.00 13.9
-vvalue E4F0037B 38.12 399.7
-vvalue E8970722 4.01 120.8
+vvalue E4960321 33.11 368.4
+vvalue E77305FE 21.03 310.8
+vvalue E8780703 25.60 212.6
+vvalue E6960521 1.65 25.8
+vvalue E80B0696 13.79 147.8
+vvalue E44702D2 7.06 94.3
+vvalue E62E04B9 6.61 49.7
+vvalue E74605D1 28.51 240.4
+vvalue E701058C 30.30 213.6
+vvalue E66404EF 13.83 189.7
+vvalue E2DB0166 41.01 597.9
+vvalue E192001D 15.64 88.3
+vvalue E82906B4 50.53 501.4
+vvalue EA1F08AA 0.79 46.7
+vvalue E4F0037B 62.90 598.6
+vvalue E8970722 13.62 214.1
 vdrove E8780703
 vdrove E77305FE
 vdrove E66404EF
@@ -495,6 +552,11 @@ vdrove E64E04D9
 vdrove E2DB0166
 vdrove E44C02D7
 vdrove E87306FE
+vdrove E75A05E5
+vdrove E77205FD
+vdrove E8790704
+vdrove E1E0006C
+vdrove E1D2005E
 vseat E77305FE 1 1
 vseat E66404EF 0 1
 vseat E82906B4 0 1
@@ -527,45 +589,96 @@ vseat E77205FD 0 1
 vseat E8790704 7 1
 vseat E8790704 0 1
 vseat E1E0006C 0 1
-wrec shotgun 0.17 181.68
-wrec rocket_launcher 0.00 32.38
-wrec sniper_rifle 0.00 76.27
-wrec battle_rifle 0.85 239.44
-wrec covenant_carbine 0.00 70.03
-wrec brute_shot 3.58 72.46
-wrec needler 0.00 102.77
-wrec brute_plasma_rifle 0.00 32.75
-wrec plasma_rifle 7.84 790.08
-wrec magnum 0.00 154.89
-wrec plasma_pistol 0.88 211.36
-wrec smg 17.09 4184.87
-wspot shotgun -14.84 -3.85 1.83 85 0
-wspot brute_shot -11.24 -1.04 0.39 79 76
-wspot battle_rifle -14.19 4.49 0.01 100 89
-wspot brute_shot 12.52 0.02 0.02 63 12
-wspot battle_rifle 14.20 -4.83 0.01 52 43
-wspot shotgun 14.72 3.82 1.83 54 275
-wspot battle_rifle 13.85 1.01 0.01 11 57
-wspot brute_shot -12.59 3.48 0.89 8 224
-wspot battle_rifle 14.71 4.00 0.90 7 72
-wspot brute_shot -13.38 -3.38 -0.49 9 344
-wspot battle_rifle -12.41 -1.08 0.48 29 403
-wspot brute_shot 9.72 3.40 -0.49 4 24
-wspot battle_rifle -10.58 2.35 0.32 8 0
-wspot brute_shot 14.91 -4.06 0.01 3 0
-wspot shotgun 1.76 -1.97 0.16 1 0
-wspot shotgun -7.40 -2.36 0.03 2 0
-wspot brute_shot -4.41 2.69 0.37 4 0
-wspot battle_rifle -7.62 1.72 0.42 19 19
-wspot shotgun -2.09 -2.72 0.03 2 99
-wspot brute_shot 2.66 -3.24 0.01 3 0
-wspot brute_shot -3.59 -2.45 0.39 5 8
+wspd30 E68B0516 6.231 1594
+wspd30 E25E00EA 13.380 4419
+wspd30 E25A00E6 4.435 1972
+wspd30 E1D2005E 0.899 663
+wspd30 E25800E4 13.040 7317
+wspd30 E23A00C6 6.849 144
+wspd30 EB0E0989 0.401 562
+wspd30 E4B60341 0.720 17905
+wspd30 E23300BF 1.457 2007
+wspd30 E63104BC 12.631 3158
+wspd30 E50B0396 2.487 4359
+wspd30 E55603E1 13.359 6912
+wspd30 E25400E0 4.126 2779
+wspd30 E3A80233 0.280 2860
+wspd30 E5990424 4.898 274
+wspd30 E57B0406 13.372 2510
+wspd30 E34B01D6 1.599 1780
+wspd30 E500038B 4.045 794
+wspd30 E4B2033D 1.174 2984
+wspd30 E68E0519 1.583 836
+wspd30 EB8409FF 4.495 144
+wspd30 E514039F 13.355 4807
+wspd30 E49B0326 4.270 1991
+wspd30 EC5E0AD9 4.097 175
+wspd30 E26E00FA 13.208 217
+wspd30 E56C03F7 0.707 4445
+wspd30 ECAF0B2A 2.998 88
+wspd30 E41702A2 0.232 2234
+wspd30 E494031F 0.866 305
+wspd30 E9890814 13.377 8069
+wspd30 E87306FE 1.065 2487
+wspd30 E26100ED 4.272 172
+wmi30 E68B0516 0.638 -0.214 1062 1.000 0.178 119 0.000 0.000 0
+wmi30 E25E00EA 0.481 0.135 624 1.000 -0.641 1660 1.000 1.000 258
+wmi30 E25A00E6 0.735 -0.035 698 -0.589 -0.787 419 -0.383 -0.527 37
+wmi30 E1D2005E 0.000 0.000 0 1.000 -0.503 102 0.720 0.167 194
+wmi30 E25800E4 0.802 -0.101 568 1.000 -0.170 3572 1.000 -0.193 739
+wmi30 E23A00C6 0.163 0.203 37 0.353 -0.095 16 0.000 0.000 0
+wmi30 EB0E0989 -0.201 0.404 496 0.000 0.000 0 0.000 0.000 0
+wmi30 E4B60341 0.307 -0.120 15702 -0.198 0.110 734 0.043 -0.164 26
+wmi30 E23300BF 0.310 0.217 1395 0.599 -0.161 364 0.671 0.070 62
+wmi30 E63104BC 0.365 -0.124 1222 0.456 -0.013 439 0.562 -0.286 10
+wmi30 E50B0396 0.171 0.043 3727 -0.580 0.588 223 0.000 0.000 0
+wmi30 E55603E1 0.426 -0.085 1002 0.548 0.474 2168 1.000 -0.402 92
+wmi30 E25400E0 0.407 -0.124 1214 0.453 -0.449 812 -0.951 -0.555 59
+wmi30 E3A80233 0.065 -0.150 2332 -0.628 -0.169 194 -0.268 -0.077 9
+wmi30 E5990424 0.658 -0.001 136 -0.062 -0.079 10 0.000 0.000 0
+wmi30 E57B0406 0.148 -0.115 682 0.218 -0.386 122 0.000 0.000 0
+wmi30 E34B01D6 -0.040 -0.015 1546 -0.294 0.240 45 0.000 0.000 0
+wmi30 E500038B 0.203 -0.022 418 0.201 0.459 75 0.000 0.000 0
+wmi30 E4B2033D 0.014 0.018 2560 0.121 0.300 51 0.000 0.000 0
+wmi30 E68E0519 0.295 -0.356 9 0.897 0.051 491 1.000 1.000 44
+wmi30 EB8409FF -0.349 0.005 90 -0.032 0.026 5 0.000 0.000 0
+wmi30 E514039F 0.407 0.079 926 -0.293 0.386 1131 0.220 -0.005 111
+wmi30 E49B0326 0.391 -0.124 722 -0.313 -0.411 491 -0.447 -0.147 5
+wmi30 EC5E0AD9 0.655 -0.163 57 0.043 0.011 1 0.000 0.000 0
+wmi30 E26E00FA 0.889 -0.216 55 0.773 0.563 89 0.000 0.000 0
+wmi30 E56C03F7 0.017 0.076 3879 0.507 -0.328 106 0.000 0.000 0
+wmi30 ECAF0B2A -0.467 -0.301 77 0.000 0.000 0 0.000 0.000 0
+wmi30 E41702A2 -0.114 0.034 2000 -0.014 0.136 55 0.000 0.000 0
+wmi30 E494031F -0.159 -0.018 194 0.125 0.038 4 0.000 0.000 0
+wmi30 E9890814 0.342 -0.185 285 0.876 -0.328 3910 0.954 -0.665 1034
+wmi30 E87306FE -0.315 0.221 110 -0.270 0.992 554 -1.000 1.000 628
+wmi30 E26100ED 0.497 -0.232 94 0.557 0.124 30 0.344 0.149 6
+wspot shotgun -14.84 -3.85 1.83 135 189
+wspot brute_shot -11.24 -1.04 0.39 138 39
+wspot battle_rifle -14.19 4.49 0.01 154 101
+wspot brute_shot 12.52 0.02 0.02 127 12
+wspot battle_rifle 14.20 -4.83 0.01 88 43
+wspot shotgun 14.72 3.82 1.83 98 275
+wspot battle_rifle 13.85 1.01 0.01 19 57
+wspot brute_shot -12.59 3.48 0.89 14 224
+wspot battle_rifle 14.71 4.00 0.90 10 72
+wspot brute_shot -13.38 -3.38 -0.49 11 344
+wspot battle_rifle -12.41 -1.08 0.48 41 403
+wspot brute_shot 9.72 3.40 -0.49 12 24
+wspot battle_rifle -10.58 2.35 0.32 9 0
+wspot brute_shot 14.91 -4.06 0.01 9 0
+wspot shotgun 1.76 -1.97 0.16 4 0
+wspot shotgun -7.40 -2.36 0.03 3 0
+wspot brute_shot -4.41 2.69 0.37 10 0
+wspot battle_rifle -7.62 1.72 0.42 22 19
+wspot shotgun -2.09 -2.72 0.03 4 99
+wspot brute_shot 2.66 -3.24 0.01 6 0
+wspot brute_shot -3.59 -2.45 0.39 16 8
 wspot brute_shot 15.57 2.26 0.33 5 0
-wspot battle_rifle 12.10 -1.67 0.49 16 33
-wspot battle_rifle 9.98 1.42 2.07 11 74
-team 0.00 66.94 0.00 8.95
-obl carry_route 5 15 6 10 9 21
-obl home_flag_out 0 2 1 1 0 0
+wspot battle_rifle 12.10 -1.67 0.49 19 33
+wspot battle_rifle 9.98 1.42 2.07 16 74
+obl carry_route 5 17 34 53 9 23
+obl home_flag_out 0 5 7 9 0 0
 node -6.17 3.13 0.06
 node -16.28 2.76 0.06
 node -15.51 1.83 -0.04
@@ -1021,6 +1134,27 @@ node 14.18 3.62 1.82
 node -11.38 -7.74 1.25
 node -3.88 4.55 1.82
 node -2.67 4.54 1.82
+node -11.35 -6.78 0.43
+node -10.14 -7.47 0.46
+node -11.71 -5.67 1.48
+node 9.96 4.86 1.70
+node 11.25 -0.99 0.92
+node 4.30 3.71 2.73
+node 15.62 -3.46 0.88
+node 1.78 1.36 1.00
+node -17.82 -1.29 -3.32
+node 6.35 -4.88 1.82
+node 5.42 -1.47 1.03
+node 8.72 6.07 0.53
+node -9.51 -4.96 1.76
+node 2.20 -0.18 1.82
+node -1.33 1.98 0.91
+node 17.82 2.05 -1.54
+node -3.44 -7.07 2.39
+node 11.27 4.50 0.57
+node -10.30 4.60 2.01
+node -5.62 4.85 1.82
+node -11.97 -3.30 2.53
 edge 0 73 0
 edge 0 74 0
 edge 0 77 0
@@ -1146,6 +1280,7 @@ edge 20 22 0
 edge 20 379 0
 edge 20 271 0
 edge 20 59 2
+edge 20 456 0
 edge 21 22 0
 edge 21 54 0
 edge 21 60 0
@@ -1198,6 +1333,7 @@ edge 31 131 0
 edge 31 348 0
 edge 32 131 0
 edge 32 318 0
+edge 32 366 0
 edge 33 34 1
 edge 33 36 1
 edge 33 166 1
@@ -1334,6 +1470,7 @@ edge 55 449 0
 edge 56 57 0
 edge 56 232 0
 edge 56 291 0
+edge 56 471 0
 edge 57 58 2
 edge 57 210 2
 edge 57 232 0
@@ -1375,12 +1512,16 @@ edge 63 249 0
 edge 63 303 0
 edge 63 250 0
 edge 64 65 0
+edge 64 369 0
 edge 65 66 0
 edge 65 341 0
 edge 65 369 0
 edge 66 67 1
+edge 66 458 0
 edge 67 68 0
 edge 67 450 0
+edge 67 289 0
+edge 67 458 0
 edge 68 69 0
 edge 68 117 0
 edge 68 116 0
@@ -1664,14 +1805,19 @@ edge 122 123 0
 edge 122 263 1
 edge 122 203 0
 edge 122 362 0
+edge 122 473 0
 edge 123 124 0
 edge 123 203 0
 edge 123 447 0
+edge 123 473 0
 edge 124 125 0
+edge 124 447 0
+edge 124 448 0
 edge 125 126 0
 edge 125 405 0
 edge 126 202 0
 edge 126 312 0
+edge 126 440 0
 edge 127 128 0
 edge 127 206 0
 edge 127 214 0
@@ -1822,6 +1968,7 @@ edge 161 316 0
 edge 161 415 0
 edge 162 198 0
 edge 162 415 0
+edge 162 470 0
 edge 163 164 0
 edge 163 169 0
 edge 163 170 0
@@ -1932,6 +2079,7 @@ edge 186 330 0
 edge 187 204 1
 edge 187 313 1
 edge 187 387 0
+edge 187 472 1
 edge 188 333 0
 edge 188 384 0
 edge 188 246 0
@@ -1966,7 +2114,9 @@ edge 196 368 0
 edge 196 369 0
 edge 197 294 0
 edge 197 415 0
+edge 197 470 0
 edge 198 415 0
+edge 198 470 0
 edge 199 208 1
 edge 199 246 0
 edge 200 256 0
@@ -2004,6 +2154,7 @@ edge 211 379 0
 edge 211 416 1
 edge 212 213 0
 edge 212 221 0
+edge 212 264 0
 edge 213 221 0
 edge 213 265 0
 edge 213 399 0
@@ -2077,6 +2228,7 @@ edge 232 416 1
 edge 233 234 0
 edge 233 314 0
 edge 233 345 0
+edge 234 463 0
 edge 235 296 3
 edge 235 304 0
 edge 235 394 0
@@ -2118,6 +2270,7 @@ edge 245 389 0
 edge 245 406 0
 edge 246 319 0
 edge 246 412 0
+edge 246 461 0
 edge 247 252 0
 edge 247 253 0
 edge 247 370 0
@@ -2139,6 +2292,7 @@ edge 254 403 1
 edge 255 302 0
 edge 255 316 0
 edge 255 411 0
+edge 255 459 0
 edge 256 274 1
 edge 256 257 1
 edge 257 274 0
@@ -2148,11 +2302,14 @@ edge 258 280 1
 edge 258 393 0
 edge 258 444 0
 edge 258 445 0
+edge 258 451 0
 edge 259 260 0
 edge 259 292 0
 edge 259 321 0
+edge 259 434 0
 edge 260 280 0
 edge 260 336 0
+edge 260 472 1
 edge 261 285 0
 edge 262 288 0
 edge 262 349 0
@@ -2168,14 +2325,18 @@ edge 265 266 1
 edge 265 350 0
 edge 265 320 0
 edge 265 366 1
+edge 265 399 0
 edge 266 350 0
 edge 267 268 0
+edge 267 373 0
 edge 268 373 0
 edge 269 345 1
 edge 269 327 0
 edge 269 386 1
 edge 270 305 1
 edge 270 290 0
+edge 270 366 0
+edge 270 468 0
 edge 271 315 0
 edge 271 275 0
 edge 272 390 0
@@ -2189,23 +2350,31 @@ edge 275 315 0
 edge 275 323 0
 edge 275 407 1
 edge 276 277 0
+edge 276 352 0
 edge 277 337 0
 edge 277 432 0
+edge 277 353 0
+edge 277 354 0
 edge 278 330 1
 edge 278 426 0
 edge 280 339 0
+edge 280 472 0
 edge 281 313 0
 edge 281 341 1
 edge 281 310 0
 edge 281 396 0
 edge 281 446 0
+edge 281 289 0
 edge 282 290 1
 edge 283 300 0
 edge 283 378 0
+edge 283 409 0
+edge 284 303 0
 edge 285 331 0
 edge 285 329 1
 edge 285 426 0
 edge 285 433 0
+edge 285 432 0
 edge 286 359 0
 edge 286 306 0
 edge 286 301 0
@@ -2216,6 +2385,7 @@ edge 289 344 1
 edge 289 406 1
 edge 289 381 0
 edge 290 366 1
+edge 290 468 0
 edge 292 321 0
 edge 293 295 1
 edge 293 327 1
@@ -2229,6 +2399,7 @@ edge 296 427 3
 edge 297 367 0
 edge 297 371 0
 edge 297 391 0
+edge 297 460 0
 edge 298 338 0
 edge 298 378 0
 edge 299 416 1
@@ -2241,9 +2412,12 @@ edge 301 363 0
 edge 302 333 0
 edge 302 404 0
 edge 302 411 0
+edge 302 459 0
 edge 304 308 0
 edge 305 351 0
+edge 305 468 0
 edge 306 359 1
+edge 306 318 0
 edge 307 322 1
 edge 307 395 0
 edge 307 332 1
@@ -2263,6 +2437,7 @@ edge 311 358 0
 edge 312 410 0
 edge 313 396 0
 edge 313 387 0
+edge 313 458 0
 edge 315 323 0
 edge 315 422 3
 edge 316 384 0
@@ -2272,9 +2447,12 @@ edge 317 358 0
 edge 317 394 0
 edge 318 363 0
 edge 318 359 0
+edge 318 399 0
 edge 319 360 0
 edge 319 412 0
 edge 319 437 0
+edge 319 461 0
+edge 320 469 0
 edge 321 325 0
 edge 322 332 1
 edge 322 342 0
@@ -2294,16 +2472,25 @@ edge 329 331 0
 edge 330 331 0
 edge 330 426 0
 edge 331 426 0
+edge 331 432 0
+edge 331 433 0
 edge 332 342 2
 edge 332 385 3
+edge 333 461 0
+edge 333 411 0
 edge 334 362 0
 edge 335 389 0
 edge 335 381 0
 edge 336 344 1
 edge 336 406 0
 edge 336 408 0
+edge 337 457 0
+edge 337 355 0
+edge 337 354 0
+edge 338 462 0
 edge 339 384 0
 edge 339 408 0
+edge 339 444 0
 edge 340 372 0
 edge 341 369 0
 edge 341 372 0
@@ -2319,66 +2506,107 @@ edge 349 364 0
 edge 349 414 1
 edge 351 376 0
 edge 351 388 0
+edge 351 465 0
 edge 352 353 0
 edge 353 354 0
 edge 353 386 0
 edge 354 355 0
 edge 355 356 0
+edge 355 385 0
+edge 355 457 0
 edge 356 357 0
 edge 356 385 0
 edge 357 358 0
 edge 357 385 0
+edge 357 467 0
 edge 359 366 0
 edge 362 403 0
+edge 363 399 0
 edge 364 421 0
 edge 364 440 0
 edge 364 438 0
 edge 365 391 0
 edge 366 399 0
 edge 367 368 0
+edge 367 460 0
 edge 368 369 0
+edge 368 460 0
+edge 369 381 0
 edge 371 391 0
 edge 373 374 0
+edge 373 464 0
 edge 374 375 0
 edge 374 443 0
+edge 374 376 0
 edge 375 376 0
 edge 375 388 0
+edge 375 392 0
 edge 376 388 0
+edge 376 443 0
+edge 376 465 0
 edge 378 409 0
+edge 379 456 0
+edge 379 455 0
 edge 380 392 0
 edge 381 389 0
 edge 384 408 0
 edge 385 407 0
+edge 385 431 0
+edge 385 475 0
 edge 386 429 0
+edge 388 465 0
+edge 392 464 0
+edge 393 451 0
 edge 394 395 2
 edge 394 422 1
 edge 394 427 3
 edge 395 422 0
 edge 395 424 0
 edge 395 427 0
+edge 396 472 0
 edge 397 398 0
 edge 398 399 0
 edge 400 401 0
 edge 401 402 0
 edge 404 411 0
+edge 405 448 0
+edge 405 474 0
 edge 407 431 0
+edge 409 462 0
 edge 410 414 0
+edge 411 461 0
 edge 412 437 0
+edge 412 461 0
 edge 413 422 1
 edge 414 440 0
+edge 415 470 0
 edge 416 418 1
 edge 417 421 0
 edge 417 428 0
 edge 419 420 0
 edge 421 428 0
+edge 421 438 0
 edge 422 424 1
 edge 422 427 0
 edge 424 427 0
 edge 425 430 0
+edge 426 433 0
 edge 429 432 0
+edge 429 433 0
 edge 432 433 0
 edge 435 436 0
+edge 437 461 0
+edge 441 443 0
 edge 444 450 0
 edge 444 451 0
+edge 444 445 0
+edge 445 450 0
+edge 446 466 0
 edge 447 448 0
+edge 450 458 0
+edge 452 456 0
 edge 453 454 0
+edge 453 474 0
+edge 455 456 0
+edge 455 457 0
+edge 462 468 1

@@ -43,7 +43,13 @@ final class SettingsMenu extends Dialog {
 
     private static final int C_PANEL = 0xF20A1A33, C_EDGE = 0xFF4A7BC0, C_TITLE = 0xFFDDEBFF, C_TEXT = 0xFFC4D6EF,
             C_SEL_BG = 0xFF1E4680, C_SEL_TEXT = 0xFFFFFFFF, C_HELP = 0xFF8FB0D8, C_BTN = 0xFF1B3560, C_ON = 0xFF2A5A9A;
-    private static final String[] PAGES = { "Display", "Game", "Controls", "Online" };
+    private static final String[] PAGES = { "Display", "Game", "Controls", "Online", "Audio" };
+    /* the Audio page has the microphone only, so it is there where voice chat runs (app_menu.c) */
+    private static int sPages;
+    private static int pages() {
+        if (sPages == 0) sPages = MainActivity.nativeSettingsGet().contains("mic_mode=") ? 5 : 4;
+        return sPages;
+    }
     /* each page's rows in order; a setting that is on none of them goes to Game */
     private static final String[][] ROWS = {
         { "resolution", "frame_rate", "show_fps", "hires_textures", "texture_pack", "vulkan_driver" },
@@ -51,6 +57,7 @@ final class SettingsMenu extends Dialog {
         { "button_prompts", "touch_controls", "touch_layout", "touch_opacity", "touch_size", "touch_look", "touch_double_tap",
           "gyro_aim", "gyro_sens", "gyro_invert_x", "gyro_invert_y" },
         { "public_server", "server_address" },
+        { "mic_mode", "mic_volume", "mic_auto", "mic_noise", "mic_echo" },
     };
     private static int sPage;                   /* the page last open, while the game runs */
 
@@ -120,6 +127,11 @@ final class SettingsMenu extends Dialog {
         case "gyro_sens": return "Gyro sensitivity";
         case "gyro_invert_x": return "Invert gyro left and right";
         case "gyro_invert_y": return "Invert gyro up and down";
+        case "mic_mode": return "Microphone";
+        case "mic_volume": return "Microphone volume";
+        case "mic_auto": return "Automatic microphone level";
+        case "mic_noise": return "Noise reduction";
+        case "mic_echo": return "Echo removal";
         default: return key;
         }
     }
@@ -149,6 +161,12 @@ final class SettingsMenu extends Dialog {
         case "gyro_aim": return "Tilt the controller or the handheld to aim. It needs a gyro: PlayStation 4 and 5 controllers, Switch controllers and many handhelds have one, Xbox controllers do not. Off in Xbox Live and XLink Kai games.";
         case "gyro_sens": return "How far the view turns for each movement of the controller or handheld.";
         case "gyro_invert_x": return "Turning the controller or handheld to the left looks right.";
+        case "mic_mode": return "Off keeps the microphone closed. Always on: others hear you whenever you speak. "
+                + "Push to talk: they hear you only while you hold White: LIGHT / TALK on the touch screen.";
+        case "mic_volume": return "How loud the other players hear you.";
+        case "mic_auto": return "Brings a quiet or a loud voice to the same level by itself.";
+        case "mic_noise": return "Keeps fans, hum and other background noise out while you are not speaking. High needs a louder voice.";
+        case "mic_echo": return "Takes the game's own sound out of the microphone, for playing without headphones.";
         case "gyro_invert_y": return "Tilting the controller or handheld up looks down.";
         case "language": return "The game's text and this menu. The menu changes at once, the game's text the next "
                 + "time the game starts.";
@@ -176,7 +194,9 @@ final class SettingsMenu extends Dialog {
                                      "PlayStation 5", "Joy-Con", "Retro" };
             return r.value >= 0 && r.value < names.length ? tr(names[r.value]) : "?";
         }
-        case "touch_opacity": case "touch_size": case "touch_look": case "gyro_sens": return r.value + "%";
+        case "touch_opacity": case "touch_size": case "touch_look": case "gyro_sens": case "mic_volume": return r.value + "%";
+        case "mic_mode": return tr(r.value == 2 ? "Push to talk" : r.value == 1 ? "Always on" : "Off");
+        case "mic_noise": return tr(r.value == 3 ? "High" : r.value == 2 ? "Medium" : r.value == 1 ? "Low" : "Off");
         case "gyro_aim": return tr(r.value == 2 ? "While zoomed" : r.value == 1 ? "Always" : "Off");
         default: return r.value != 0 ? tr("On") : tr("Off");
         }
@@ -228,6 +248,7 @@ final class SettingsMenu extends Dialog {
              * (android/shader_keys_android.bin) and sends nothing */
             if (part.startsWith("share_shaders=")) continue;
             if (part.startsWith("gyro_") && !mAct.hasGyro()) continue;
+            if (part.startsWith("show_fps=") && !mAct.isDebugApp()) continue;     /* test builds only */
             String[] v = part.substring(eq + 1).split(",");
             if (v.length < 4) continue;
             Row r = new Row();
@@ -280,7 +301,7 @@ final class SettingsMenu extends Dialog {
         panel.setBackground(bg);
 
         LinearLayout tabs = new LinearLayout(getContext());
-        for (int i = 0; i < PAGES.length; i++) {
+        for (int i = 0; i < pages(); i++) {
             final int page = i;
             TextView t = text(15, C_TITLE);
             t.setText(tr(PAGES[i]));
@@ -438,7 +459,7 @@ final class SettingsMenu extends Dialog {
     }
 
     private void open(int page) {
-        sPage = Math.max(0, Math.min(page, PAGES.length - 1));
+        sPage = Math.max(0, Math.min(page, pages() - 1));
         mSel = 0;
         mQuitAsk = mPackAsk = false;
         refresh();
@@ -703,10 +724,10 @@ final class SettingsMenu extends Dialog {
         case KeyEvent.KEYCODE_DPAD_LEFT: change(-1); break;
         case KeyEvent.KEYCODE_DPAD_RIGHT: change(1); break;
         case KeyEvent.KEYCODE_BUTTON_L1: case KeyEvent.KEYCODE_PAGE_UP:
-            open((sPage + PAGES.length - 1) % PAGES.length);
+            open((sPage + pages() - 1) % pages());
             break;
         case KeyEvent.KEYCODE_BUTTON_R1: case KeyEvent.KEYCODE_PAGE_DOWN: case KeyEvent.KEYCODE_TAB:
-            open((sPage + 1) % PAGES.length);
+            open((sPage + 1) % pages());
             break;
         case KeyEvent.KEYCODE_BUTTON_A: case KeyEvent.KEYCODE_DPAD_CENTER: case KeyEvent.KEYCODE_ENTER:
         case KeyEvent.KEYCODE_Z:                /* the keyboard's A (RECOMP_KEYBOARD, the toolkit's bindings) */

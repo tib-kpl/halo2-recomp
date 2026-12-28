@@ -147,8 +147,9 @@ static int px(int v) { return (int)(v * s_scale + 0.5f); }
 
 static void video_row_rect(int i, RECT *r)
 {
-    int top = px(160) + i * px(50);
-    SetRect(r, px(48), top, px(584), top + px(42));
+    int step = s_nids > 8 ? 436 / s_nids : 50;          /* above the help box: the AUDIO tab has eleven */
+    int top = px(160) + i * px(step);
+    SetRect(r, px(48), top, px(584), top + px(step - 8 < 34 ? step - 4 : step - 8));
 }
 
 /* System Link with Xbox consoles and xemu needs a verified console identity (2026-11-26): the XBOX LIVE tab

@@ -29,7 +29,9 @@
 #define KB_SWITCH  28      /* MCC's Change weapon: a tap of Y */
 #define KB_DUAL    29      /* MCC's Dual wield: Y held, never a weapon change */
 #define KB_ZOOMOUT 30      /* MCC's Zoom out: one zoom level back */
-#define KB_NCTRL   31      /* all controls in the key map */
+#define KB_MIC     31      /* voice chat: the microphone on or off */
+#define KB_TALK    32      /* voice chat: push to talk, while held */
+#define KB_NCTRL   33      /* all controls in the key map */
 #define KB_MAXKEYS 4       /* keys per input in the file */
 #define KB_SLOTS   3       /* keys per action shown for editing */
 
@@ -49,7 +51,10 @@ typedef struct {
 } KbAction;
 
 extern const KbAction kb_actions[];
-extern const int kb_action_count;
+int kb_actions_shown(void);
+#define kb_action_count kb_actions_shown()
+/* The menus show the microphone rows and keys (always, but for a test start without voice chat). */
+int kb_voice_on(void);
 
 /* The player's copy over the install's. Returns 2 when the player's copy is
  * from before the grenade and left weapon keys: its left trigger keys were

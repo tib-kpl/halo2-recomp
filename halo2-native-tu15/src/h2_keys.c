@@ -70,7 +70,7 @@ extern void xbox_InputKeymapReload(void);
 #endif
 
 static volatile long s_loaded;                   /* 0: read the key map on the next poll */
-enum { K_GREN, K_LEFT, K_RELOAD, K_ACTION, K_SWITCH, K_DUAL, K_ZOOMOUT, K_CROUCH, K_ZOOM, K_N };
+enum { K_GREN, K_LEFT, K_RELOAD, K_ACTION, K_SWITCH, K_DUAL, K_ZOOMOUT, K_CROUCH, K_ZOOM, K_MIC, K_TALK, K_N };
 static uint8_t s_vk[K_N][MAXVK];
 static int s_nvk[K_N];
 /* for the control hook (the game's tick): keys held, presses not yet used, and the pad poll's count */
@@ -130,7 +130,7 @@ static void load(void)
     }
     {
         static const int CTRL[K_N] = { KB_GRENADE, KB_LEFTGUN, KB_RELOAD, KB_ACTION, KB_SWITCH, KB_DUAL, KB_ZOOMOUT,
-                                       6 /* left_thumb: crouch */, 7 /* right_thumb: zoom */ };
+                                       6 /* left_thumb: crouch */, 7 /* right_thumb: zoom */, KB_MIC, KB_TALK };
         int w;
         for (w = 0; w < K_N; w++) {
             s_nvk[w] = 0;
@@ -238,11 +238,30 @@ static int hand_state(void)
 #ifdef _WIN32
 static int crouch_toggle(void) { return halo2_settings_get()->crouch_toggle; }
 static int zoom_hold(void) { return halo2_settings_get()->zoom_hold; }
+void halo2_settings_set_mic(int mode);          /* settings.c */
+static void mic_save(int mode) { halo2_settings_set_mic(mode); }
 #else
 extern int app_menu_value(const char *name);    /* android/app_menu.c: settings.txt */
 static int crouch_toggle(void) { return app_menu_value("crouch_toggle") == 1; }
 static int zoom_hold(void) { return app_menu_value("zoom_hold") == 1; }
+extern void app_menu_set_value(const char *name, int value);
+static void mic_save(int mode) { app_menu_set_value("mic_mode", mode); }
 #endif
+
+/* The microphone key: off, and back to what it was (always on when it has been off since the start). */
+int xbox_mic_mode(void);                        /* toolkit usb_xblc.c */
+void xbox_mic_talk(void);
+void h2_mic_note(int mode);                     /* h2_maps.c: the line on the screen */
+static void mic_toggle(void)
+{
+    static int last = 1;
+    int mode = xbox_mic_mode();
+    if (mode) last = mode;
+    mode = mode ? 0 : last;
+    mic_save(mode);
+    h2_mic_note(mode);
+    fprintf(stderr, "[KEYS] microphone: %s\n", mode == 2 ? "push to talk" : mode ? "always on" : "off");
+}
 
 /* Pad 0's state once the keyboard and mouse are in it (h2_mouse_pad_end). */
 void h2_keys_pad(unsigned short *buttons, unsigned char *analog, int mouse_keys)
@@ -265,6 +284,10 @@ void h2_keys_pad(unsigned short *buttons, unsigned char *analog, int mouse_keys)
     if (!halo2_in_play()) {
         if (d[K_RELOAD] || d[K_ACTION]) analog[2] = 255;     /* XBOX_BUTTON_X */
         if (d[K_SWITCH] || d[K_DUAL]) analog[3] = 255;       /* XBOX_BUTTON_Y */
+    }
+    if (kb_voice_on()) {
+        if (d[K_MIC] && !was[K_MIC]) mic_toggle();
+        if (d[K_TALK]) xbox_mic_talk();
     }
     if (d[K_SWITCH] && !was[K_SWITCH]) XCHG(&s_switch_n, 1);
     if (d[K_ZOOMOUT] && !was[K_ZOOMOUT]) XCHG(&s_zoomout_n, 1);

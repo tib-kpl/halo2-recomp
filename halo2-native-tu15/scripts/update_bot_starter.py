@@ -6,7 +6,8 @@
 FOLDER: a data/bot_memory folder of a machine whose bots have been playing. --hub: also every copy on the bot hub
 (tools/bot-hub). For each of the game's own maps the copy with the most experience is taken (the machines merge each
 other's as they play, so that one holds the others' too). Kept out, always: names (players' and bots'), the records
-against players and the skill level (_rivals, _challenge, _bots), and anything that isn't a line this script knows.
+against players and the skill level (_rivals, _challenge, _bots), and anything that isn't a line this script knows
+(also the records before 2026-12-28, 'wrec' and 'team': deaths without the kills; the game ignores them too).
 Lifts (<map>_lifts.txt) go in when they were ridden twice, by any machine.
 The game merges a changed starter into what a player's bots already learned (src/h2_bot.c mem_starter).
 """
@@ -22,7 +23,7 @@ LINES = {   # every line a map file may have in the starter; no free text among 
     'runs': N, 'minutes': N, 'deaths': N, 'falls': N, 'stucks': N, 'push': N, 'cover': N,
     'spot': W + N * 3 + f'(?:{N}){{1,2}}', 'node': N * 3, 'edge': N * 3, 'prog': N * 7,
     'vside': H + N * 9, 'vvalue': H + N * 2, 'vdrove': H, 'vseat': H + N * 2, 'vtold': H * 2,
-    'wspd30': H + N * 2, 'wmi30': H + N * 9, 'wrec': W + N * 2, 'wspot': W + N * 5, 'team': N * 4, 'obl': W + N * 6,
+    'wspd30': H + N * 2, 'wmi30': H + N * 9, 'wkills': W + N * 2, 'wspot': W + N * 5, 'pairs': N * 4, 'obl': W + N * 6,
 }
 LINES = {k: re.compile(k + v) for k, v in LINES.items()}
 MELEE = re.compile('melee' + H * 2 + N * 26)
@@ -41,7 +42,7 @@ def clean(text, name):
         elif kind in LINES and LINES[kind].fullmatch(line):
             f = line.split()
             out.append(line)
-            if kind == 'wrec': score += float(f[2]) + float(f[3])
+            if kind == 'wkills': score += float(f[2]) + float(f[3])
             elif kind == 'spot': score += int(f[5]) * 0.1
             elif kind == 'prog': score += int(f[5])
             elif kind == 'obl': score += sum(map(int, f[2:]))

@@ -1520,9 +1520,10 @@ static int wbuf_vs(void)
     if (on < 0) {
         /* Off: the rasterizer blends the corners' w-buffer values straight across the screen, while w is not
          * linear there, so a big triangle near the camera (the ground at the player's feet in campaign, onn
-         * 2026-12-12) came out too deep and was drawn over. No stalls on the onn without it now. */
+         * 2026-12-12) came out too deep and was drawn over. No stalls on the onn without it now.
+         * On for old Qualcomm drivers, where the shader's depth breaks the whole picture (vkr_old_adreno). */
         const char *e = getenv("VKR_WBUF_VS");
-        on = e && e[0] == '1';
+        on = e && (e[0] == '0' || e[0] == '1') ? e[0] == '1' : vkr_old_adreno();
         if (on) fprintf(stderr, "[GPU-VK] w-buffer depth from the vertices (no shader depth write)\n");
     }
     return on;

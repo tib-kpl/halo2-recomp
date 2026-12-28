@@ -65,7 +65,6 @@ ROWS = {
         ('frame_rate', 'Frame rate', [(0, '30 fps'), (1, '60 fps')], 0,
          "60 fps adds a frame between each of the game's own (smooth motion). 30 fps is the Xbox's speed and the "
          "lightest on battery.", 0),
-        ('show_fps', 'Show FPS', ONOFF, 0, 'The frames per second in the top left corner.', 0),
         ('cutscene_fill', 'Full-screen cutscenes', ONOFF, 1,
          "Cutscenes fill the screen instead of showing the black bars of the Xbox's widescreen picture.", 0)],
     GRAPHICS: [
@@ -114,7 +113,15 @@ ROWS = {
         ('vol_music', 'Music', VOLUME, 100, 'The soundtrack, in missions and cutscenes.', 0),
         ('vol_dialogue', 'Dialogue', VOLUME, 100, "Cortana, the Marines, the Covenant and the cutscenes' voices.", 0),
         ('vol_effects', 'Effects', VOLUME, 100, 'Weapons, explosions, vehicles, footsteps and the menus.', 0),
-        ('vol_ambient', 'Ambient', VOLUME, 100, 'Wind, water, machinery and other background sound.', 0)],
+        ('vol_ambient', 'Ambient', VOLUME, 100, 'Wind, water, machinery and other background sound.', 0),
+        ('mic_mode', 'Microphone', [(0, 'Off'), (1, 'Always on'), (2, 'Push to talk')], 0,
+         'Always on: others hear you when you speak. Push to talk: only while you hold its key, or White on a controller.', 0),
+        ('mic_volume', 'Microphone volume', [(v, '%d%%' % v) for v in range(25, 301, 25)], 100,
+         'How loud the other players hear you.', 0),
+        ('mic_auto', 'Automatic microphone level', ONOFF, 1,
+         'Brings a quiet or a loud voice to the same level by itself.', 0),
+        ('mic_noise', 'Noise reduction', [(0, 'Off'), (1, 'Low'), (2, 'Medium'), (3, 'High')], 2,
+         'Keeps fans, hum and other background noise out while you are not speaking. High needs a louder voice.', 0)],
     CONTROLS: [
         ('mouse_aim', 'Mouse aim', ONOFF, 1, '', 0),
         ('mouse_sens', 'Mouse sensitivity', [(v, '%d%%' % v) for v in (25, 50, 75, 100, 125, 150, 200, 250, 300, 400,
@@ -135,8 +142,8 @@ CONTROL = ['dpad_up', 'dpad_down', 'dpad_left', 'dpad_right', 'start', 'back', '
            'x', 'y', 'black', 'white', 'left_trigger', 'right_trigger', 'left_stick_up', 'left_stick_down',
            'left_stick_left', 'left_stick_right', 'right_stick_up', 'right_stick_down', 'right_stick_left',
            'right_stick_right', 'grenade', 'left_weapon', 'reload', 'action', 'switch_weapon', 'dual_wield',
-           'zoom_out']
-NXBOX, GRENADE, LEFTGUN, RELOAD, ACTION, SWITCH, DUAL, ZOOMOUT = 24, 24, 25, 26, 27, 28, 29, 30
+           'zoom_out', 'mic_toggle', 'talk']
+NXBOX, GRENADE, LEFTGUN, RELOAD, ACTION, SWITCH, DUAL, ZOOMOUT, MIC, TALK = 24, 24, 25, 26, 27, 28, 29, 30, 31, 32
 MAXKEYS, SLOTS = 4, 3
 ACTIONS = [     # section, label, what it does while dual wielding, 1 = single wield only, control
     ('Movement', 'Forward', None, 0, 16), (None, 'Backward', None, 0, 17), (None, 'Strafe left', None, 0, 18),
@@ -149,7 +156,8 @@ ACTIONS = [     # section, label, what it does while dual wielding, 1 = single w
     ('Actions', 'Jump', None, 0, 8), (None, 'Crouch', None, 0, 6), (None, 'Action / pick up', None, 0, ACTION),
     (None, 'Flashlight', None, 0, 13), (None, 'Zoom in', None, 0, 7), (None, 'Zoom out', None, 0, ZOOMOUT),
     (None, 'Multiplayer score', None, 0, 5), (None, 'Pause', None, 0, 4), ('Menus', 'Menu up', None, 0, 0),
-    (None, 'Menu down', None, 0, 1), (None, 'Menu left', None, 0, 2), (None, 'Menu right', None, 0, 3)]
+    (None, 'Menu down', None, 0, 1), (None, 'Menu left', None, 0, 2), (None, 'Menu right', None, 0, 3),
+    ('Voice chat', 'Microphone on / off', None, 0, MIC), (None, 'Push to talk', None, 0, TALK)]
 SPLIT = 17
 SHOWN = {'mouse1': 'Left Mouse', 'mouse2': 'Right Mouse', 'mouse3': 'Mid Mouse', 'mouse4': 'Mouse 4',
          'mouse5': 'Mouse 5', 'mwheelup': 'Wheel Up', 'mwheeldown': 'Wheel Down', 'backspace': 'Backspace',
@@ -245,7 +253,7 @@ class KeyMap:
             c = CONTROL.index(name.lower())
             if (section == 2) != (c >= NXBOX):
                 continue
-            seen |= 1 if c == GRENADE else 2 if c == 14 else 4 if c == RELOAD else 0
+            seen |= 1 if c == GRENADE else 2 if c == 14 else 4 if c == RELOAD else 8 if c == TALK else 0
             self.keys[c] = [k.strip() for k in value.split(',') if k.strip() and k.strip().lower() != 'none'][:MAXKEYS]
         return seen
 
@@ -256,7 +264,11 @@ class KeyMap:
 
     def load_defaults(self):
         self.keys = [[] for _ in CONTROL]
-        self._migrate(self._read(self.root / 'keymap.ini') or 0)
+        seen = self._read(self.root / 'keymap.ini') or 0
+        self._migrate(seen)
+        if not seen & 8:        # an install's key map from before voice chat
+            used = {k.lower() for c in range(MIC) for k in self.keys[c]}
+            self.keys[MIC], self.keys[TALK] = [[k] if k.lower() not in used else [] for k in ('M', 'V')]
 
     def load(self):
         self.load_defaults()
@@ -274,6 +286,10 @@ class KeyMap:
             used = {k.lower() for c in range(RELOAD) for k in self.keys[c]}
             for t in range(RELOAD, ZOOMOUT + 1):
                 self.keys[t] = [k for k in defaults[t] if k.lower() not in used]
+        if not seen & 8:        # from before voice chat
+            used = {k.lower() for c in range(MIC) for k in self.keys[c]}
+            for t in (MIC, TALK):
+                self.keys[t] = [k for k in defaults[t] if k.lower() not in used]
 
     def save(self):
         path = self.root / 'data' / 'keymap.ini'
@@ -286,7 +302,8 @@ class KeyMap:
             if c == NXBOX:
                 out += ['', '[game]', '; grenade throws only while not dual wielding, left_weapon fires only while '
                         'dual wielding;', '; reload, action, switch_weapon, dual_wield and zoom_out each do only '
-                        'their own job (as in MCC)']
+                        'their own job (as in MCC);',
+                        '; voice chat: mic_toggle turns the microphone on or off, talk is held for push to talk']
             out.append('%s = %s' % (name, ', '.join(self.keys[c]) or 'none'))
         write_whole(path, '\n'.join(out) + '\n')
 
@@ -704,10 +721,11 @@ class App:
 
     def draw_rows(self):
         rows, W, H = ROWS[self.page], self.w, self.h
-        for i, row in enumerate(rows):
-            self.setting_row(48, 160 + i * 50, 584, 44, row, i)
         help_top = H - 84 - 190
-        box = (48, 160 + len(rows) * 50 + 14, 584, help_top - 14)
+        step = min(50, (help_top - 170) / len(rows))        # the AUDIO page has eleven
+        for i, row in enumerate(rows):
+            self.setting_row(48, 160 + i * step, 584, step - 6, row, i)
+        box = (48, 160 + len(rows) * step + 14, 584, help_top - 14)
         if self.page == GRAPHICS and (self.hires() or (self.job and self.job.kind == 'textures')):
             older = self.hires() == 'Update available'
             self.job_panel(box, 'Hi-res texture pack',
@@ -780,7 +798,7 @@ class App:
 
     def draw_controls(self):
         W, H = self.w, self.h
-        rows_r = len(ACTIONS) - SPLIT + len(ROWS[CONTROLS]) + 3
+        rows_r = len(ACTIONS) - SPLIT + len(ROWS[CONTROLS]) + 4
         rh = min(30, (H - 76 - 156) / max(SPLIT + 3, rows_r))
         cw = (W - 64 - 28) / 2
         for col in range(2):

@@ -825,6 +825,7 @@ typedef struct { char magic[8]; uint32_t key_size, reserved; } RcKeysHeader;
 static GpuRcKey *s_pre_keys;
 static volatile LONG s_pre_n, s_pre_next, s_pre_built, s_pre_done_threads;
 static volatile LONG s_pre_running, s_pre_done_keys, s_pre_background;
+static volatile LONG s_pre_skip;       /* the player went on from the panel */
 static LONG s_pre_threads;
 static double s_pre_started;
 static CRITICAL_SECTION s_keylog_lock;
@@ -933,10 +934,10 @@ static DWORD WINAPI rc_prebuild_worker(LPVOID arg)
     }
     free(src);
     if (InterlockedIncrement(&s_pre_done_threads) == s_pre_threads) {
-        InterlockedExchange(&s_pre_running, 0);
         fprintf(stderr, "[GPU-PSCACHE] prebuild done: %ld of %ld shaders compiled in %.1f s\n",
                 (long)s_pre_built, (long)s_pre_n, (qpc_ms() - s_pre_started) / 1000.0);
         prewarm_pipes();
+        InterlockedExchange(&s_pre_running, 0);     /* after: the panel stays up from the one to the other */
     }
     return 0;
 }
@@ -1062,8 +1063,8 @@ static DWORD WINAPI rc_prebuild_scan(LPVOID arg)
             keep >= RC_PREBUILD_PAUSE ? ", game paused" : " in the background");
     InterlockedExchange(&s_pre_n, keep);
     if (!keep) {
-        InterlockedExchange(&s_pre_running, 0);
         prewarm_pipes();
+        InterlockedExchange(&s_pre_running, 0);
         return 0;
     }
     s_pre_threads = threads;
@@ -1085,6 +1086,12 @@ static DWORD WINAPI rc_prebuild_scan(LPVOID arg)
 int halo2_shader_build_status(int *done, int *total)
 {
     LONG n = s_pre_n, d = s_pre_done_keys;
+    int pd, pt;
+    if (!s_pre_skip && !(s_pre_running && !s_pre_background) && vkr_pipes_warm_status(&pd, &pt)) {
+        if (done) *done = pd < pt ? pd : pt;         /* then the pipelines made of them */
+        if (total) *total = pt;
+        return 1;
+    }
     if (done) *done = (int)(d < n ? d : n);
     if (total) *total = (int)n;
     return s_pre_running && !s_pre_background && n >= RC_PREBUILD_PAUSE;
@@ -1094,6 +1101,8 @@ int halo2_shader_build_status(int *done, int *total)
 void halo2_shader_build_background(void)
 {
     InterlockedExchange(&s_pre_background, 1);
+    InterlockedExchange(&s_pre_skip, 1);
+    vkr_pipes_warm_background();
 }
 
 static void rc_prebuild_start(void)

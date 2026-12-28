@@ -3,7 +3,7 @@
 #define H2_SETTINGS_TABLE_H
 
 enum { SU_TAB_DISPLAY, SU_TAB_GRAPHICS, SU_TAB_GAMEPLAY, SU_TAB_NETWORK, SU_TAB_AUDIO, SU_TAB_CONTROLS, SU_TAB_COUNT };
-enum { SU_SCALE, SU_FULLSCREEN, SU_VSYNC, SU_FRAME_RATE, SU_WIDESCREEN, SU_AA, SU_ANISOTROPY, SU_HIRES, SU_SMOOTH, SU_MOTION_BLUR, SU_DRAW_DISTANCE, SU_FOV, SU_CROSSHAIR, SU_BUTTON_PROMPTS, SU_LANGUAGE, SU_XLINKKAI, SU_PUBLIC_SERVER, SU_SYSLINK, SU_SPEAKERS, SU_REVERB, SU_VOL_MASTER, SU_VOL_MUSIC, SU_VOL_DIALOGUE, SU_VOL_EFFECTS, SU_VOL_AMBIENT, SU_MOUSE_AIM, SU_MOUSE_SENS, SU_MOUSE_INVERT, SU_CROUCH_TOGGLE, SU_ZOOM_HOLD, SU_VIBRATION, SU_GYRO_AIM, SU_GYRO_SENS, SU_GYRO_INVERT_X, SU_GYRO_INVERT_Y, SU_COUNT };
+enum { SU_SCALE, SU_FULLSCREEN, SU_VSYNC, SU_FRAME_RATE, SU_WIDESCREEN, SU_AA, SU_ANISOTROPY, SU_HIRES, SU_SMOOTH, SU_MOTION_BLUR, SU_DRAW_DISTANCE, SU_FOV, SU_CROSSHAIR, SU_BUTTON_PROMPTS, SU_LANGUAGE, SU_XLINKKAI, SU_PUBLIC_SERVER, SU_SYSLINK, SU_SPEAKERS, SU_REVERB, SU_VOL_MASTER, SU_VOL_MUSIC, SU_VOL_DIALOGUE, SU_VOL_EFFECTS, SU_VOL_AMBIENT, SU_MIC_MODE, SU_MIC_VOLUME, SU_MIC_AUTO, SU_MIC_NOISE, SU_MOUSE_AIM, SU_MOUSE_SENS, SU_MOUSE_INVERT, SU_CROUCH_TOGGLE, SU_ZOOM_HOLD, SU_VIBRATION, SU_GYRO_AIM, SU_GYRO_SENS, SU_GYRO_INVERT_X, SU_GYRO_INVERT_Y, SU_COUNT };
 
 #endif
 
@@ -58,6 +58,14 @@ static const char *const su_txt_vol_effects[] = { "0%", "10%", "20%", "30%", "40
 static const int su_val_vol_effects[] = { 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 };
 static const char *const su_txt_vol_ambient[] = { "0%", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%" };
 static const int su_val_vol_ambient[] = { 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 };
+static const char *const su_txt_mic_mode[] = { "Off", "Always on", "Push to talk" };
+static const int su_val_mic_mode[] = { 0, 1, 2 };
+static const char *const su_txt_mic_volume[] = { "25%", "50%", "75%", "100%", "125%", "150%", "200%", "300%" };
+static const int su_val_mic_volume[] = { 25, 50, 75, 100, 125, 150, 200, 300 };
+static const char *const su_txt_mic_auto[] = { "Off", "On" };
+static const int su_val_mic_auto[] = { 0, 1 };
+static const char *const su_txt_mic_noise[] = { "Off", "Low", "Medium", "High" };
+static const int su_val_mic_noise[] = { 0, 1, 2, 3 };
 static const char *const su_txt_mouse_aim[] = { "Off", "On" };
 static const int su_val_mouse_aim[] = { 0, 1 };
 static const char *const su_txt_mouse_sens[] = { "25%", "50%", "75%", "100%", "125%", "150%", "200%", "250%", "300%", "400%", "500%" };
@@ -130,6 +138,14 @@ const SuRow su_rows[SU_COUNT] = {
       "Weapons, explosions, vehicles, footsteps and the menus." },
     { SU_TAB_AUDIO, "Ambient", "audio", "ambient", 11, su_txt_vol_ambient, su_val_vol_ambient, 10, 0, 0,
       "Wind, water, machinery and other background sound." },
+    { SU_TAB_AUDIO, "Microphone", "audio", "mic_mode", 3, su_txt_mic_mode, su_val_mic_mode, 0, 0, 1,
+      "Always on: others hear you when you speak. Push to talk: only while you hold its key, or White on a controller." },
+    { SU_TAB_AUDIO, "Microphone volume", "audio", "mic_volume", 8, su_txt_mic_volume, su_val_mic_volume, 3, 0, 0,
+      "How loud the other players hear you." },
+    { SU_TAB_AUDIO, "Automatic microphone level", "audio", "mic_auto", 2, su_txt_mic_auto, su_val_mic_auto, 1, 0, 1,
+      "Brings a quiet or a loud voice to the same level by itself." },
+    { SU_TAB_AUDIO, "Noise reduction", "audio", "mic_noise", 4, su_txt_mic_noise, su_val_mic_noise, 2, 0, 1,
+      "Keeps fans, hum and other background noise out while you are not speaking. High needs a louder voice." },
     { SU_TAB_CONTROLS, "Mouse aim (off in Xbox Live)", "input", "mouse_aim", 2, su_txt_mouse_aim, su_val_mouse_aim, 0, 0, 1,
       "The mouse turns the player. Off in Xbox Live and XLink Kai games (controller only there)." },
     { SU_TAB_CONTROLS, "Sensitivity", "input", "mouse_sens", 11, su_txt_mouse_sens, su_val_mouse_sens, 3, 0, 0,

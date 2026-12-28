@@ -7008,6 +7008,7 @@ static ID3D11ShaderResourceView * volume_texture(const Nv2aTexture *t, uint32_t 
     return v->srv;
 }
 
+extern volatile LONG g_h2_glyph_writes;      /* h2_buttons.c */
 static ID3D11ShaderResourceView *get_texture(const Nv2aTexture *t, int cube, unsigned stage,
                                              float *tw, float *th, unsigned *mip_levels)
 {
@@ -7294,6 +7295,29 @@ static ID3D11ShaderResourceView *get_texture(const Nv2aTexture *t, int cube, uns
             *mip_levels = tex_levels_out(cached);
             s_st.texture_physical_hits++;
             return cached->srv;
+        }
+        /* The glyph cache: still compared in full, but in place (no copy first) and only at its first use in a frame and
+         * after the game wrote a letter (g_h2_glyph_writes moves before and after each one, and the letter's own draw
+         * comes after both). Each letter drawn did a copy and a compare of its 128 KB: 6% of the drawing thread. */
+        if (cached && !cached->unsupported && cached->snapshot && cached->snapshot_bytes == layout.span &&
+            t->color == 0x1D && t->width == 256 && t->height == 256 && !cube) {
+            static const Tex *glyph_was;
+            static LONG glyph_writes;
+            LONG writes;
+            MemoryBarrier();
+            writes = g_h2_glyph_writes;
+            MemoryBarrier();
+            if ((glyph_was == cached && glyph_writes == writes && tex_verified(cached, t->offset, layout.span, 0, 0)) ||
+                (guest_physical_bytes_match(t->offset, cached->snapshot, layout.span, &cached->source_identity) &&
+                 tex_mark_verified(cached, epoch))) {
+                glyph_was = cached;
+                glyph_writes = writes;
+                cached->last_use = s_gen;
+                tex_pack_retry(cached);
+                *mip_levels = tex_levels_out(cached);
+                s_st.texture_physical_hits++;
+                return cached->srv;
+            }
         }
     }
     if (s_tex_mips) {

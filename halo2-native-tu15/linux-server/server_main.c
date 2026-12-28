@@ -727,7 +727,9 @@ int main(int argc, char **argv)
         }
     }
     set_default("RECOMP_LAUNCH_DIR", h2_data_name());
-    setenv("RECOMP_XBLC_MIC", "0", 1);
+#if !defined(H2_APP) && !defined(H2_LINUX_GAME)
+    setenv("RECOMP_XBLC_MIC", "0", 1);          /* the server opens no microphone */
+#endif
     unsetenv("RECOMP_FB_WINDOW");
 #ifdef H2_APP
     set_default("RECOMP_AUDIO_BUF_COUNT", "8");  /* main.c's: the device ran dry with 4 */

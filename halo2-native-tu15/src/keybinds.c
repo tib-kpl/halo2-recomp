@@ -20,6 +20,7 @@ static const char *const k_control[KB_NCTRL] = {
     "right_stick_up", "right_stick_down", "right_stick_left", "right_stick_right",
     "grenade", "left_weapon",       /* the game's own ([game] section; h2_keys.c) */
     "reload", "action", "switch_weapon", "dual_wield", "zoom_out",
+    "mic_toggle", "talk",           /* voice chat */
 };
 
 /* After the Halo 2 for Windows manual's "Keyboard controls". */
@@ -53,8 +54,15 @@ const KbAction kb_actions[] = {
     { NULL,       "Menu down",             NULL, 0, 1 },
     { NULL,       "Menu left",             NULL, 0, 2 },
     { NULL,       "Menu right",            NULL, 0, 3 },
+    { "Voice chat", "Microphone on / off", NULL, 0, KB_MIC },      /* these two last: kb_actions_shown */
+    { NULL,       "Push to talk",          NULL, 0, KB_TALK },
 };
-const int kb_action_count = (int)(sizeof kb_actions / sizeof kb_actions[0]);
+int kb_voice_on(void)          /* voice chat is part of the game; RECOMP_USB_XBLC=0 takes it out, tests */
+{
+    const char *e = getenv("RECOMP_USB_XBLC");
+    return !e || *e != '0';
+}
+int kb_actions_shown(void) { return (int)(sizeof kb_actions / sizeof kb_actions[0]) - (kb_voice_on() ? 0 : 2); }
 
 static void trim(char **p)
 {
@@ -93,7 +101,7 @@ static int read_map(const char *path, KbMap *m, int *seen)
         name = p;
         trim(&name);
         if ((c = control_ix(name)) < 0 || (in_keys == 2) != (c >= KB_NXBOX)) continue;
-        if (seen) *seen |= c == KB_GRENADE ? 1 : c == 14 ? 2 : c == KB_RELOAD ? 4 : 0;
+        if (seen) *seen |= c == KB_GRENADE ? 1 : c == 14 ? 2 : c == KB_RELOAD ? 4 : c == KB_TALK ? 8 : 0;
         m->count[c] = 0;
         p = eq + 1;
         for (tok = strtok_s(p, ",", &ctx); tok; tok = strtok_s(NULL, ",", &ctx)) {
@@ -128,6 +136,23 @@ static int same_keys(const KbMap *m, int c, const char *const *keys, int n)
     return 1;
 }
 
+/* Keys a player's older file has no line for take their defaults, but for a key the file has on another control, so no
+ * key does two jobs. */
+static void take_defaults(KbMap *m, const KbMap *def, int from, int to)
+{
+    int t, k, c, j;
+    for (t = from; t <= to; t++) {
+        m->count[t] = 0;
+        for (k = 0; k < def->count[t]; k++) {
+            int used = 0;
+            for (c = 0; c < from && !used; c++)
+                for (j = 0; j < m->count[c]; j++)
+                    if (!_stricmp(m->key[c][j], def->key[t][k])) used = 1;
+            if (!used) strncpy_s(m->key[t][m->count[t]++], sizeof m->key[t][0], def->key[t][k], _TRUNCATE);
+        }
+    }
+}
+
 /* A key map from before MCC's separate keys (no reload line): Reload, Action, Switch weapon, Dual wield and Zoom out
  * come from the defaults. The old defaults on X (R, E) and Y (1, C, wheel) move off them, so those keys do only their
  * MCC job; a player's own X and Y keys stay (they keep Halo 2's tap-or-hold). A default key that the player's file
@@ -135,20 +160,10 @@ static int same_keys(const KbMap *m, int c, const char *const *keys, int n)
 static int migrate_mcc(KbMap *m, const KbMap *def, int seen)
 {
     static const char *const OLD_X[] = { "R", "E" }, *const OLD_Y[] = { "1", "C", "mwheelup" };
-    int t, k, c, j;
     if (seen & 4) return 0;
     if (same_keys(m, 10, OLD_X, 2)) m->count[10] = 0;
     if (same_keys(m, 11, OLD_Y, 3)) { m->count[11] = 1; strncpy_s(m->key[11][0], sizeof m->key[11][0], "mwheelup", _TRUNCATE); }
-    for (t = KB_RELOAD; t <= KB_ZOOMOUT; t++) {
-        m->count[t] = 0;
-        for (k = 0; k < def->count[t]; k++) {
-            int used = 0;
-            for (c = 0; c < KB_RELOAD && !used; c++)
-                for (j = 0; j < m->count[c]; j++)
-                    if (!_stricmp(m->key[c][j], def->key[t][k])) used = 1;
-            if (!used) strncpy_s(m->key[t][m->count[t]++], sizeof m->key[t][0], def->key[t][k], _TRUNCATE);
-        }
-    }
+    take_defaults(m, def, KB_RELOAD, KB_ZOOMOUT);
     return 1;
 }
 
@@ -160,6 +175,13 @@ int kb_load_defaults(const char *root, KbMap *m)
     snprintf(path, sizeof path, "%s\\keymap.ini", root);
     r = read_map(path, m, &seen);
     migrate(m, seen);
+    if (!(seen & 8)) {                  /* an install's key map from before voice chat */
+        static KbMap v;
+        v.count[KB_MIC] = v.count[KB_TALK] = 1;
+        snprintf(v.key[KB_MIC][0], sizeof v.key[KB_MIC][0], "M");
+        snprintf(v.key[KB_TALK][0], sizeof v.key[KB_TALK][0], "V");
+        take_defaults(m, &v, KB_MIC, KB_TALK);
+    }
     return r;
 }
 
@@ -177,6 +199,7 @@ int kb_load(const char *root, KbMap *m)
         return 1;
     r = migrate(m, seen);
     r |= migrate_mcc(m, &def, seen);
+    if (!(seen & 8)) take_defaults(m, &def, KB_MIC, KB_TALK);     /* from before voice chat */
     return r ? 2 : 1;
 }
 
@@ -196,7 +219,8 @@ int kb_save(const char *root, const KbMap *m)
     for (c = 0; c < KB_NCTRL; c++) {
         if (c == KB_NXBOX)
             fprintf(f, "\n[game]\n; grenade throws only while not dual wielding, left_weapon fires only while dual wielding;\n"
-                       "; reload, action, switch_weapon, dual_wield and zoom_out each do only their own job (as in MCC)\n");
+                       "; reload, action, switch_weapon, dual_wield and zoom_out each do only their own job (as in MCC);\n"
+                       "; voice chat: mic_toggle turns the microphone on or off, talk is held for push to talk\n");
         fprintf(f, "%s = ", k_control[c]);
         if (!m->count[c]) fprintf(f, "none");
         for (k = 0; k < m->count[c]; k++) fprintf(f, "%s%s", k ? ", " : "", m->key[c][k]);

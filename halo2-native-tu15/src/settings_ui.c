@@ -7,6 +7,7 @@
 #include "h2_voices.h"
 #include "settings.h"
 #include "settings_ui.h"
+#include "keybinds.h"        /* kb_voice_on */
 #define SU_TABLE_DEFINE
 #include "settings_table.h"
 
@@ -14,7 +15,7 @@ int su_tab_rows(int tab, int *ids, int max)
 {
     int i, n = 0;
     for (i = 0; i < SU_COUNT && n < max; i++)
-        if (su_rows[i].tab == tab) ids[n++] = i;
+        if (su_rows[i].tab == tab && (i < SU_MIC_MODE || i > SU_MIC_NOISE || kb_voice_on())) ids[n++] = i;
     return n;
 }
 
@@ -123,6 +124,10 @@ static int *field(struct Halo2Settings *s, int id)
     case SU_VOL_DIALOGUE: return &s->vol_dialogue;
     case SU_VOL_EFFECTS: return &s->vol_effects;
     case SU_VOL_AMBIENT: return &s->vol_ambient;
+    case SU_MIC_MODE: return &s->mic_mode;
+    case SU_MIC_VOLUME: return &s->mic_volume;
+    case SU_MIC_AUTO: return &s->mic_auto;
+    case SU_MIC_NOISE: return &s->mic_noise;
     }
     return NULL;
 }

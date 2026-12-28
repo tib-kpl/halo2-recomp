@@ -189,6 +189,7 @@ public class MainActivity extends SDLActivity {
         hint.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
         hint.setGravity(Gravity.CENTER);
         hint.setPadding(0, (int) (14 * dp), 0, 0);
+        hint.setMaxWidth((int) (360 * dp));        /* wrapped, not cut */
         box.addView(hint);
         mBuild.addView(box, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
@@ -274,7 +275,12 @@ public class MainActivity extends SDLActivity {
         return super.dispatchGenericMotionEvent(ev);
     }
 
-    /* The menu's Display FPS: frames shown per second (the renderer's presents, nativeFrameCount), in the top left (by default; drag it with a finger, its place is remembered)
+    /* a test build (build_apk.sh, H2_DEBUGGABLE=1): only those have the frame rate display (1.2.7) */
+    boolean isDebugApp() {
+        return (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+    }
+
+    /* The menu's Display FPS: frames shown per second (the renderer's presents, nativeFrameCount), in the top left
      * corner over the game, twice a second. Green at 55 and up, yellow from 28, red below (the PC's debug counter). */
     private int mFpsX, mFpsY;   /* where the player wants it; the margins are this kept inside the window (not yet landscape at start) */
 
@@ -341,7 +347,7 @@ public class MainActivity extends SDLActivity {
                 int on, frames;
                 mapsTick();
                 voteTick();
-                try { on = nativeSettingValue("show_fps"); frames = nativeFrameCount(); }
+                try { on = isDebugApp() ? nativeSettingValue("show_fps") : 0; frames = nativeFrameCount(); }
                 catch (Throwable t) { on = 0; frames = 0; }
                 if (frames > 60 && !sDriverOk) { sDriverOk = true; VulkanDriver.started(MainActivity.this); }
                 long now = android.os.SystemClock.uptimeMillis();

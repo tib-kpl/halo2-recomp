@@ -1304,6 +1304,24 @@ patch(p, "    MEM8(ebp + 0xD) = MEM8(ebp + 0xD) & ((0xFE) & 0xFFu);\n    _fa = (
       "    if (s_h2_fx_step)   /* hand hook */\n    MEM8(ebp + 0xD) = MEM8(ebp + 0xD) & ((0xFE) & 0xFFu);\n    _fa = (uint32_t)(MEM8(ebp + 0xD)) & 0xFFu; _fas = (int32_t)(int8_t)(_fa); /* and result */\n    SET_LO16(eax, MEM16(ebp + 0xC));\n",
       "    if (s_h2_fx_step)   /* hand hook */\n")
 
+# 60. Voice output. sub_00054FB0 stores each controller's profile setting (0 the headset if there is one, 1 the
+#     speakers, 2 the headset, 3 off) and is its only writer. A headset's sound goes through an effect of the sound
+#     chip's DSP that is not emulated: a player with a headset heard lobby and team radio voice as 25 ms scraps. The
+#     game's own speakers setting plays all of it whole, keeps the distances in a match and still lets the player
+#     talk, so the headset settings become it; off stays off. The profile itself is not changed.
+patch(find("void sub_00054FB0(void)\n{"),
+      "    eax = MEM32(esp + 4);\n    MEM32(ecx * 4 + 0x4D61C8) = eax;\n",
+      "    eax = MEM32(esp + 4);\n    if (eax == 0u || eax == 2u) eax = 1;   /* hand hook: patch 60, voice on the speakers */\n"
+      "    MEM32(ecx * 4 + 0x4D61C8) = eax;\n", "hand hook: patch 60")
+
+# 61. Voice chat's left channel. The sound driver packs a voice's output channels 5 bits each (sub_0038ABC6). The voice
+#     library lists four headset outputs before the speakers and leaves the unused ones at 0x60, which does not fit:
+#     its upper bits ran into the next slot, so front left (0) became 3 (the bass channel) and everybody's voice was
+#     5 dB louder on the right. Every real channel is below 32; the unused ones are silent in any case.
+patch(find("void sub_0038ABC6(void)\n{"),
+      "loc_0038ABDD: ;\n    esi = ZX8(MEM8(ecx));\n",
+      "loc_0038ABDD: ;\n    esi = ZX8(MEM8(ecx)) & 0x1Fu;   /* hand hook: patch 61, one slot is 5 bits */\n", "hand hook: patch 61")
+
 # 62. Device registers without a fault. The sound driver and the USB driver write the sound chip's, the audio codec's
 #     and the USB controllers' registers directly; those pages are closed, and each access was caught as a memory
 #     fault, decoded and emulated: 10,000 a second in the menu and 20,000 in a fight (Fire HD 8, 2026-12-26), some of
@@ -1435,3 +1453,152 @@ patch(p65, "loc_00408F20: ;\n    MEM32(edi + 0x600100) = ecx;\n",
       "loc_00408F20: ;\n    MEM32(edi + 0x600100) = ecx;\n    xbox_VblankAckNow();   /* hand hook: patch 65 */\n",
       "hand hook: patch 65")
 patch(p65, "#include <math.h>\n", "#include <math.h>\n\nvoid xbox_VblankAckNow(void);\n", "void xbox_VblankAckNow(void);")
+
+# 66. Quick presses at 60 fps (issue #66): sub_00189E90 builds the local players' actions once a picture and hands them to
+#     the simulation, where each replaces the one before; at 60 fps every other picture has no game step, and a press that
+#     was over by the next picture was lost. h2_keys_actions (src/h2_taps.c) keeps it for the next step. esp + 0x10: four
+#     actions of 0x5C bytes; ebp: the mask of the players in use.
+p66 = find("void sub_00189E90(void)\n{")
+patch(p66, "loc_00189EFD: ;\n    PUSH32(esp, ebp);\n",
+      "loc_00189EFD: ;\n    h2_keys_actions(esp + 0x10, ebp);   /* hand hook: patch 66 */\n    PUSH32(esp, ebp);\n",
+      "hand hook: patch 66")
+patch(p66, "#include <math.h>\n", "#include <math.h>\n\nvoid h2_keys_actions(uint32_t actions, uint32_t mask);\n",
+      "void h2_keys_actions(")
+
+# 67. Effects that take one step a picture ran twice as fast at 60 fps (cloth, antennas, lights fading, the light on moving
+#     objects, wind, fog, rain, arcs, zoom and levelling counters, messages kept behind the score list). They ask
+#     src/h2_pace.c for the length of their step; at 30 fps nothing changes. Found with the halo2-decompiled notes.
+_PACE = ("#include <math.h>\n\n/* hand hook: patch 67 (src/h2_pace.c) */\nvoid h2_pace_interval(int refreshes);\n"
+         "void h2_pace_picture(uint32_t refreshes);\nfloat h2_pace(void);\nfloat h2_pace_squared(void);\n"
+         "float h2_pace_walk(void);\nint h2_pace_step(void);\nuint32_t h2_pace_count(uint32_t pictures);\n"
+         "float h2_pace_share(float share);\nuint32_t h2_pace_arc(void);\nvoid h2_pace_cloth_begin(uint32_t slot);\n"
+         "void h2_pace_cloth_end(void);\n")
+def pace(func, *edits):
+    p = find(f"void sub_{func}(void)\n{{")
+    s = p.read_text(encoding="utf-8")
+    a = s.index(f"void sub_{func}(void)\n{{"); b = s.index("\n}\n", a); body = s[a:b]
+    if "h2_pace" in body:
+        print(f"{p.name}: already patched (patch 67, {func})"); return
+    for old, new, count in edits:
+        if body.count(old) != count: sys.exit(f"{p.name}: patch 67: {func}: anchor found {body.count(old)} times: {old!r}")
+        body = body.replace(old, new)
+    s = s[:a] + body + s[b:]
+    if "/* hand hook: patch 67 " not in s:
+        if s.count("#include <math.h>\n") != 1: sys.exit(f"{p.name}: patch 67: no place for the declarations")
+        s = s.replace("#include <math.h>\n", _PACE)
+    p.write_text(s, encoding="utf-8"); print(f"{p.name}: patched (patch 67, {func})")
+def at(label, code): return (f"loc_{label}: ;\n", f"loc_{label}: ;\n    {code}\n", 1)
+
+pace("0012DBF0",    # the frame clock: the console's refreshes for this picture, then the picture's own
+     at("0012DCB1", "h2_pace_interval(SX16(LO16(eax)));"),
+     ("    edx = edx - ebx;\n", "    edx = edx - ebx;\n    h2_pace_picture(edx);\n", 1))
+pace("00118F80",    # cloth
+     ("    PUSH32(esp, 0x00118FD9u); RECOMP_ABI_CALL(0x00119E70u, sub_00119E70); /* call 0x00119E70 */\n",
+      "    h2_pace_cloth_begin(edi);\n"
+      "    PUSH32(esp, 0x00118FD9u); RECOMP_ABI_CALL(0x00119E70u, sub_00119E70); /* call 0x00119E70 */\n", 1),
+     ("    PUSH32(esp, 0x00118FE0u); RECOMP_ABI_CALL(0x0011A820u, sub_0011A820); /* call 0x0011A820 */\n",
+      "    PUSH32(esp, 0x00118FE0u); RECOMP_ABI_CALL(0x0011A820u, sub_0011A820); /* call 0x0011A820 */\n"
+      "    h2_pace_cloth_end();\n", 1))
+pace("001188D0",    # antennas: how much of the way back to rest
+     ("    MEMF(esp + 0x78) = xmm4.f[0]; /* movss */\n",
+      "    xmm4.f[0] = h2_pace_share(xmm4.f[0]);\n    MEMF(esp + 0x78) = xmm4.f[0]; /* movss */\n", 1))
+pace("0004AC20",    # lights and shadows fading: the step makes the fade faster each picture
+     at("0004AC20", "MEMF(esp + 0x10) = MEMF(esp + 0x10) * h2_pace_squared();"))
+pace("0003DFD0",    # the light on moving objects: pictures between two looks, and how far it goes each picture
+     at("0003E06C", "ecx = h2_pace_count(ecx);"),
+     at("0003E22F", "xmm0.f[0] = xmm0.f[0] * h2_pace();"))
+pace("00028560",    # drifting fog turning
+     ("MEMF(edi + 0x3C)", "h2_pace_share(MEMF(edi + 0x3C))", 3))
+pace("000288C0",    # transitions
+     ("xmm0.f[0] * MEMF(0x46A278)", "xmm0.f[0] * (1.0f - h2_pace_share(1.0f - MEMF(0x46A278)))", 1),
+     ("xmm1.f[0] * MEMF(0x46A274)", "xmm1.f[0] * h2_pace_share(MEMF(0x46A274))", 1))
+pace("00038440",    # rain and snow drifting sideways
+     ("    fp_push(MEMF(ecx + 0xA8)); /* fld float */\n", "    fp_push(MEMF(ecx + 0xA8) * h2_pace_walk()); /* fld float */\n", 1))
+pace("000508C0",    # electric arcs that belong to no object
+     ("    PUSH32(esp, 0x3D088889);\n", "    PUSH32(esp, h2_pace_arc());\n", 1))
+pace("000245A0",    # the picture's brightness: looked at every eighth picture
+     at("000245AF", "if (!h2_pace_step()) goto loc_00024659;"),
+     at("0002465F", "if (!h2_pace_step()) goto loc_0002466D;"),
+     ("    MEM32(esi + 0x20) = MEM32(esi + 0x20) + 1;\n", "    MEM32(esi + 0x20) = MEM32(esi + 0x20) + (uint32_t)h2_pace_step();\n", 1))
+_c = "    PUSH32(esp, 0x0013A9E2u); RECOMP_ABI_CALL(0x00219B90u, sub_00219B90); /* call 0x00219B90 */\n"
+_p = find(_c); _s = _p.read_text(encoding="utf-8")
+_f = re.findall(r"\nvoid sub_([0-9A-F]{8})\(void\)\n\{", _s[:_s.index(_c)])[-1]
+pace(_f, (_c, "    if (h2_pace_step()) {   /* the wind of a level */\n" + _c + "    }\n", 1))
+pace("001898A0",    # how long zoom is held, and how long the stick is pushed before the view levels
+     at("00189B99", "if (h2_pace_step())"),
+     ("    eax = (uint32_t)(int32_t)SMEM8(ebp + 0x31);\n    eax++;\n",
+      "    eax = (uint32_t)(int32_t)SMEM8(ebp + 0x31);\n    if (h2_pace_step()) eax++;\n", 1))
+pace("0018A300",    # the view levelling, and a seat's limits moving
+     at("0018A743", "xmm0.f[0] = xmm0.f[0] * h2_pace();"),
+     ("MEMF(0x46A98C)", "MEMF(0x46A98C) * h2_pace()", 1), ("MEMF(0x46A988)", "MEMF(0x46A988) * h2_pace()", 1))
+pace("0025AE69",    # messages kept while the score list is open
+     ("    MEM32(ebx) = MEM32(ebx) + 1;\n", "    MEM32(ebx) = MEM32(ebx) + (uint32_t)h2_pace_step();\n", 1))
+
+# 68. A checkpoint that cannot be read no longer stops the game for good, and a profile with a new name keeps its old folder
+#     until the new one is whole (src/h2_checkpoint.c). Found with the halo2-decompiled notes.
+_SAVE = ("#include <math.h>\n\n/* hand hook: patch 68 (src/h2_checkpoint.c) */\nvoid h2_checkpoint_pick(void);\n"
+         "int h2_checkpoint_read(int complete, int fits);\nvoid h2_checkpoint_written(uint32_t slot);\n"
+         "void h2_rename_folder(int made);\nint h2_rename_folder_made(void);\nvoid h2_rename_ready(uint32_t file);\n"
+         "int h2_rename_finish(uint32_t file);\nint h2_rename_blocked(uint32_t error);\nuint32_t h2_rename_thread(void);\n")
+def keep(func, *edits):
+    p = find(f"void sub_{func}(void)\n{{")
+    s = p.read_text(encoding="utf-8")
+    a = s.index(f"void sub_{func}(void)\n{{"); b = s.index("\n}\n", a); body = s[a:b]
+    if "h2_checkpoint_" in body or "h2_rename_" in body:
+        print(f"{p.name}: already patched (patch 68, {func})"); return
+    for old, new, count in edits:
+        if body.count(old) != count: sys.exit(f"{p.name}: patch 68: {func}: anchor found {body.count(old)} times: {old!r}")
+        body = body.replace(old, new)
+    s = s[:a] + body + s[b:]
+    if "/* hand hook: patch 68 " not in s:
+        if s.count("#include <math.h>\n") != 1: sys.exit(f"{p.name}: patch 68: no place for the declarations")
+        s = s.replace("#include <math.h>\n", _SAVE)
+    p.write_text(s, encoding="utf-8"); print(f"{p.name}: patched (patch 68, {func})")
+_FR = "    g_ebp = ebp; /* frame stays current across calls */\n    g_seh_ebp = ebp;\n"
+
+keep("00126A70",    # back to the checkpoint
+     at("00126AA9", "h2_checkpoint_pick();\n    esi = MEM32(0x4F0434);"),
+     at("00126B8F", "_got = LO8(eax);"),
+     ("loc_00126B80: ;\n", "loc_00126B80: ;\n    _got = 0;\n", 1),
+     ("loc_00126A70: ;\n", "    uint32_t _got = 0;\n\nloc_00126A70: ;\n", 1),
+     at("00126B9E", "switch (h2_checkpoint_read(_got & 0xFFu, LO8(eax))) {\n    case 1: goto loc_00126B80;\n"
+                    "    case 2: goto loc_00126BB0;\n    default: goto loc_00126BA2;\n    }"))
+keep("0021BB50",    # a checkpoint's write has ended: in the background,
+     at("0021BB82", "h2_checkpoint_written((uint32_t)(int32_t)SMEM16(0x50EBC8));"))
+keep("0021BB90",    # before the next one or a way back,
+     at("0021BBE3", "h2_checkpoint_written((uint32_t)(int32_t)SMEM16(0x50EBC8));"))
+keep("0021BC00",    # or while the game waited
+     ("    MEM8(ebp + 0x50EBCA) = LO8(ecx);\n", "    MEM8(ebp + 0x50EBCA) = LO8(ecx);\n    h2_checkpoint_written(ebp);\n", 1))
+keep("0021D2C0",    # the list of saves: its lock compares threads, and every thread has the id 0 here
+     at("0021D2D0", "eax = h2_rename_thread();"))
+keep("0021DD80",
+     at("0021DD86", "eax = h2_rename_thread();"))
+keep("002B6D30",    # a new name: is the new folder ours?
+     at("002B6D30", "h2_rename_folder(0);"), at("002B6E08", "h2_rename_folder(1);"))
+keep("002B6F30",    # the campaign save would not open
+     at("002B6F87", _FR.strip() + "\n    PUSH32(esp, 0x002B6F87u); RECOMP_ABI_CALL(0x002DBC2Eu, sub_002DBC2E); /* GetLastError */\n"
+                    "    if (h2_rename_blocked(eax)) goto loc_002B707D;"))
+keep("002B7190",    # a change that failed deletes only its own folder
+     at("002B7267", "if (!h2_rename_folder_made()) goto loc_002B729F;"))
+keep("002B7300",    # all is copied: the old folder stays until the profile is written
+     ("    PUSH32(esp, 1);\n    PUSH32(esp, esi);\n" + _FR +
+      "    PUSH32(esp, 0x002B743Au); RECOMP_ABI_CALL(0x002B7190u, sub_002B7190); /* call 0x002B7190 */\n",
+      "    h2_rename_ready(esi);   /* sub_002B7190(file, 1) runs from sub_002B6AF0 */\n", 1))
+keep("002B6AF0",    # the profile is written: now the old folder goes, or the new one if it is not whole
+     at("002B6BAA", "ecx = MEM32(ebx + 0xC);\n    if (h2_rename_finish(ecx + 8)) {\n        PUSH32(esp, (uint32_t)MEM8(ecx + 2));\n"
+                    "        PUSH32(esp, ecx + 8);\n        g_ebp = ebp; g_seh_ebp = ebp;\n"
+                    "        PUSH32(esp, 0x002B6BAAu); RECOMP_ABI_CALL(0x002B7190u, sub_002B7190); /* call 0x002B7190 */\n    }"),
+     ("    MEM32(ecx + 4) = 0;\n", "    MEM32(ecx + 4) = MEM32(esp + 0xC);   /* say why it failed */\n", 1))
+
+# 69. The videos (intro, attract, endings) keep every picture. Bink copies only one picture in four once it is two pictures
+#     (67 ms) behind its clock, and a video that starts with a hitch never catches up, as the game shows one picture per
+#     refresh pair: the Bungie intro ran at ~7 pictures a second on 3 of 5 starts on a Fire HD 8 (user, 2026-12-27).
+#     0x80000 is Bink's own no-skip flag for the copy (tested at 0x003EBD45); sound and timing are not changed by it.
+p = find("void sub_00159400(void)\n{")
+s = p.read_text(encoding="utf-8")
+a = s.index("void sub_00159400(void)\n{"); b = s.index("\n}\n", a); body = s[a:b]
+if "0x80080000u" in body: print(f"{p.name}: already patched (patch 69)")
+else:
+    if body.count("ecx = ecx | 0x80000000u;") != 1: sys.exit(f"{p.name}: patch 69: anchor not found")
+    p.write_text(s[:a] + body.replace("ecx = ecx | 0x80000000u;", "ecx = ecx | 0x80080000u;   /* patch 69 */") + s[b:], encoding="utf-8")
+    print(f"{p.name}: patched (patch 69)")

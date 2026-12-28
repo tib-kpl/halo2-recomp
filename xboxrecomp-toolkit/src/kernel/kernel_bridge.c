@@ -4814,6 +4814,9 @@ static HANDLE bridge_resolve_handle(uint32_t token)
     return (HANDLE)(uintptr_t)token;
 }
 
+/* the host handle of a guest one, for the title's own host code (xbox_FileCheckRead) */
+HANDLE xbox_HostHandle(uint32_t token) { return bridge_resolve_handle(token); }
+
 static HANDLE bridge_take_handle(uint32_t token)
 {
     if ((token & 0xFF000000u) == BRIDGE_HANDLE_TAG) {

@@ -98,6 +98,7 @@ typedef struct {
     uint8_t *parent;            /* per node: 1 + its skeleton parent from the animation graph (0: none or unknown) */
     uint32_t upd_frame;         /* the frame the last update was seen */
     uint32_t upd_tick;          /* the game's tick counter at the last update */
+    uint32_t odd;               /* nodes left as the game has them, now or in the pose before */
 } Obj;
 
 /* A node the game moves every frame itself (a cutscene character's head and
@@ -345,29 +346,59 @@ static void normalize3(float *v)
  * near the first node. Not near the object's position: a cutscene animation
  * carries the whole body far from it (measured 2026-11-24: every cutscene
  * character failed a 20-unit check and was never blended). */
-static int looks_like_object(uint32_t data, uint32_t off, uint32_t nodes)
+/* A node that can be blended: 0 yes, else why not (1 scale, 2 axes, 3 far from the object's first node). */
+static int node_odd(const float *m, const float *root)
+{
+    uint32_t a;
+    /* a cutscene can draw a miniature right in front of its camera (2026-12-18, Delta Halo
+     * intro: the In Amber Clad flying past is one node at scale 0.00075); 0 is a hidden object */
+    if (!(m[0] > 0.0001f && m[0] < 100.0f))
+        return 1;
+    for (a = 1; a < 10; a += 3) {
+        float l = m[a] * m[a] + m[a + 1] * m[a + 1] + m[a + 2] * m[a + 2];
+        if (!(l > 0.9f && l < 1.1f))
+            return 2;
+    }
+    if (!(dist2(m + 10, root) < 10000.0f))   /* within 100 units of the first node */
+        return 3;
+    return 0;
+}
+
+/* Does this look like an object's place and node matrices? *odd: how many of its nodes cannot be blended. One such
+ * node used to turn the whole object down, and it was drawn in 30 Hz steps (GitHub issue #69: a body lying on a
+ * moving gondola jumped against its floor on every frame). A few are allowed now and stay as the game has them. */
+static int looks_like_object(uint32_t data, uint32_t off, uint32_t nodes, uint32_t *odd)
 {
     const float *pos = guest_floats(data + OBJECT_POSITION), *m = guest_floats(data + off), *root = m + 10;
-    uint32_t j, a;
+    uint32_t j, bad = 0, first = 0;
+    int why = 0, w;
+    *odd = 0;
     if (!isfinite(pos[0]) || !isfinite(pos[1]) || !isfinite(pos[2]) ||
         fabsf(pos[0]) > 1e5f || fabsf(pos[1]) > 1e5f || fabsf(pos[2]) > 1e5f)
         return s_dbg_rej[0]++, 0;
     if (nodes && (!isfinite(root[0]) || !isfinite(root[1]) || !isfinite(root[2]) ||
                   fabsf(root[0]) > 1e5f || fabsf(root[1]) > 1e5f || fabsf(root[2]) > 1e5f))
         return s_dbg_rej[0]++, 0;
-    for (j = 0; j < nodes; j++, m += NODE_FLOATS) {
-        /* a cutscene can draw a miniature right in front of its camera (2026-12-18, Delta Halo
-         * intro: the In Amber Clad flying past is one node at scale 0.00075); 0 is a hidden object */
-        if (!(m[0] > 0.0001f && m[0] < 100.0f))
-            return s_dbg_rej[1]++, 0;
-        for (a = 1; a < 10; a += 3) {
-            float l = m[a] * m[a] + m[a + 1] * m[a + 1] + m[a + 2] * m[a + 2];
-            if (!(l > 0.9f && l < 1.1f))
-                return s_dbg_rej[2]++, 0;
+    for (j = 0; j < nodes; j++, m += NODE_FLOATS)
+        if ((w = node_odd(m, root)) != 0) {
+            if (!bad++) { why = w; first = j; }
+            if (j == 0 || bad * 2u > nodes)
+                return s_dbg_rej[why]++, 0;
         }
-        if (!(dist2(m + 10, root) < 10000.0f))   /* within 100 units of the first node */
-            return s_dbg_rej[3]++, 0;
+    if (bad) {
+        static uint32_t said[16];
+        static int n;
+        uint32_t tag = MEM32(data);
+        int i;
+        for (i = 0; i < n && said[i] != tag; i++) ;
+        if (i == n && n < 16) {
+            const float *q = guest_floats(data + off) + first * NODE_FLOATS;
+            said[n++] = tag;
+            fprintf(stderr, "[INTERP] object %08X: %u of %u nodes left as they are (node %u, reason %d: scale %.4f, axis %.3f %.3f %.3f, place %.2f %.2f %.2f)\n",
+                    tag, bad, nodes, first, why, q[0], q[1], q[2], q[3], q[10], q[11], q[12]);
+        }
     }
+    *odd = bad;
     return 1;
 }
 
@@ -442,6 +473,7 @@ static void blend_object(uint32_t index, uint32_t handle, uint32_t data, double 
     uint32_t block = MEM32(data + OBJECT_NODE_BLOCK), size = block & 0xFFFFu, off = block >> 16;
     uint32_t nodes = size / NODE_BYTES, n = 3 + nodes * NODE_FLOATS, k, j;
     float alpha;
+    uint32_t odd = 0;                   /* nodes that cannot be blended */
     int same = 0;                       /* the very bytes checked before: most objects, most frames */
     if (!(size % NODE_BYTES || nodes > MAX_NODES || off < 0x100u || off > 0x4000u || data + off + size > GUEST_HIGH_END) &&
         o->handle == handle && o->data == data && o->nodes_off == off && o->n == n) {
@@ -449,7 +481,7 @@ static void blend_object(uint32_t index, uint32_t handle, uint32_t data, double 
         same = !memcmp(s_raw, o->cur, n * 4u);
     }
     if (size % NODE_BYTES || nodes > MAX_NODES || off < 0x100u || off > 0x4000u ||
-        data + off + size > GUEST_HIGH_END || (!same && !looks_like_object(data, off, nodes))) {
+        data + off + size > GUEST_HIGH_END || (!same && !looks_like_object(data, off, nodes, &odd))) {
         if (o->handle) obj_forget(o);
         return;
     }
@@ -471,6 +503,7 @@ static void blend_object(uint32_t index, uint32_t handle, uint32_t data, double 
         o->data = data;
         o->nodes_off = off;
         o->n = n;
+        o->odd = odd;
         obj_read(o, o->cur);
         read_parents(o, data, nodes);
         memcpy(o->prev, o->cur, n * 4u);
@@ -483,9 +516,11 @@ static void blend_object(uint32_t index, uint32_t handle, uint32_t data, double 
         return;
     }
     s_dbg_objects++;
-    for (k = 0; k < n && !same; k++)
+    for (k = 0; k < n && !same && !odd; k++)
         if (!isfinite(s_raw[k]))
             return;
+    if (!same)
+        o->odd = odd | (o->odd & 0x7FFFFFFFu ? 0x80000000u : 0u);     /* the pose before had some too: both are blended from */
     if (s_trackonly) {   /* test: watch only -- which skeletal objects change on frames with no new tick */
         if (memcmp(s_raw, o->cur, n * 4u)) {
             static unsigned logged;
@@ -623,6 +658,7 @@ static void blend_object(uint32_t index, uint32_t handle, uint32_t data, double 
                 float most = 0.0f, d;
                 for (j = 0; j < nodes; j++) {
                     d = dist2(o->prev + 3 + j * NODE_FLOATS + 10, o->cur + 3 + j * NODE_FLOATS + 10);
+                    if (o->odd && !(d < 10000.0f)) continue;
                     if (d > most) most = d;
                 }
                 most = sqrtf(most);
@@ -683,6 +719,10 @@ static void blend_object(uint32_t index, uint32_t handle, uint32_t data, double 
             o->shown[k] = o->prev[k] + (o->cur[k] - o->prev[k]) * alpha;
         for (j = 0; j < nodes; j++) {
             float *m = o->shown + 3 + j * NODE_FLOATS;
+            if (o->odd && (node_odd(o->cur + 3 + j * NODE_FLOATS, o->cur + 13) || node_odd(o->prev + 3 + j * NODE_FLOATS, o->prev + 13))) {
+                memcpy(m, o->cur + 3 + j * NODE_FLOATS, NODE_BYTES);
+                continue;
+            }
             if (NODE_LIVE(o, j)) {                  /* the game's every-frame node: as the game has it */
                 /* ... but its place blended (2026-11-25, Outskirts Pelican: a marine's
                  * every-frame nodes turned every frame yet moved only with the updates,
@@ -1919,30 +1959,49 @@ blend:
  * The view turns on every frame, but the eyes sit out in front of the body when it bends, and that offset swings
  * round with the body's pose, which the game makes with its updates: at 60 fps the eyes stood still on one frame
  * and took a double step on the next. The offset from the body as it is drawn this frame is blended here, on its
- * own; the body's own movement stays as it is. RECOMP_HALO2_INTERP_EYEPLACE=0 turns it off (test). */
+ * own; the body's own movement stays as it is. RECOMP_HALO2_INTERP_EYEPLACE=0 turns it off (test).
+ * GitHub issue #69: 1.2.6 blended it from update to update, told apart from the small moves the offset also makes on
+ * the frames between (6% of an update's here) by their size: over 15% the offset counted as moving every frame and
+ * was not blended at all, and the picture jumped as before. Now it is the average over the length of one game step,
+ * which needs no such guess: for an offset that holds between updates it is the same blend. */
+#define EYE_FRAMES 16
 static unsigned s_dbg_eye_places;
 static int eye_place(const float *raw, const Obj *o, double now, float *out)
 {
-    static CamTrack track;
-    static uint32_t body;
-    static int on = -1;
+    static float rels[EYE_FRAMES][3];       /* the last frames' offsets, a ring */
+    static uint32_t body, frame;
+    static int count, head, on = -1;
     const float *q;
-    float rel[3], a, d = 0;
-    int k, c;
+    float rel[3], sum[3] = { 0 }, left, d = 0;
+    int k, c, i;
+    (void)now;
     if (on < 0) on = !(getenv("RECOMP_HALO2_INTERP_EYEPLACE") && getenv("RECOMP_HALO2_INTERP_EYEPLACE")[0] == '0');
     if (!on || !o) return 0;
-    if (body != o->handle) { body = o->handle; memset(&track, 0, sizeof track); }
+    if (count && frame == s_frame) return 0;                    /* another view of the same frame */
+    if (body != o->handle || s_frame - frame != 1u) count = 0;
+    body = o->handle;
+    frame = s_frame;
     q = guest_floats(o->data + OBJECT_POSITION);
     for (k = 0; k < 3; k++) rel[k] = raw[k] - q[k];
-    if (dist2(raw, q) > 2.25f) { track.valid = 0; return 0; }   /* seated: a place in the vehicle, not in the world */
-    a = track_part(&track, rel, 3, now);
-    if (a < 0.0f) return 0;
+    if (dist2(raw, q) > 2.25f) { count = 0; return 0; }         /* seated: a place in the vehicle, not in the world */
+    if (count && dist2(rel, rels[head]) > 0.2f * 0.2f) count = 0;   /* a jump: start over */
+    head = (head + 1) % EYE_FRAMES;
+    memcpy(rels[head], rel, sizeof rel);
+    if (count < EYE_FRAMES) count++;
+    left = (float)(1.0 / 30.0 / (s_frame_dt > 0.002 ? s_frame_dt : 0.002));    /* a game step, in frames */
+    if (left < 1.05f) return 0;                                 /* no frames between the updates */
+    if (left > (float)count) left = (float)count;
+    d = left;
+    for (i = 0; left > 0.0f; i++, left -= 1.0f) {
+        const float *r = rels[(head + EYE_FRAMES - i) % EYE_FRAMES];
+        float w = (left < 1.0f ? left : 1.0f) / d;
+        for (k = 0; k < 3; k++) sum[k] += r[k] * w;
+    }
+    d = 0;
     for (k = 0; k < 3; k++) {
-        track.shown[k] = track.prev[k] + (track.cur[k] - track.prev[k]) * a;
-        out[k] = q[k] + track.shown[k];
+        out[k] = q[k] + sum[k];
         d += (out[k] - raw[k]) * (out[k] - raw[k]);
     }
-    track.shown_frame = s_frame;
     if (d > 0.2f * 0.2f) return 0;              /* no turn moves the eyes that far in an update */
     if (s_cluster_rule && (c = point_cluster(raw)) != -2 && point_cluster(out) != c) return 0;
     if (++s_dbg_eye_places % 1800u == 1u)
@@ -2448,14 +2507,47 @@ static void quarter_bounds_centre(uint32_t camera, uint32_t bounds)
  * and then a move: on Regret's underwater elevators, turning while riding, the whole view swung 5 to 7 pixels one
  * way and back every frame (measured with Smooth Motion and motion blur off: the view's angles changed on one
  * frame, its place on the next). On such a frame the camera keeps the last frame's facing, so the turn and the move
- * of an update show together a frame later; the game's own facing is put back after the draw. Only while the camera
- * is moving: standing still the turn is not held back. */
+ * of an update show together a frame later; the game's own facing is put back after the draw. Only while the body
+ * is moving: standing still the turn is not held back. (GitHub issue #69: this went by the camera's place. Looking down
+ * and turning on the spot, the head swings the eyes about with every update while the body stays, so the turn was held
+ * back and nothing blended it: the view turned by nothing on one frame and twice as far on the next.) */
 static uint32_t s_hold_va, s_hold_va2, s_hold_tick;
 static float s_hold_last[9];          /* the last frame's camera as the game made it: place, forward, up */
 static int s_hold_have, s_hold_on;
 static unsigned s_hold_still;         /* frames since the camera's place last changed */
+static float s_hold_body[3];          /* the player's body at the last frame, as the last update left it */
+static unsigned s_hold_body_still;    /* frames since it last moved; 0: no body known */
 static float s_hold_raw[9], s_hold_shown[9];
 static unsigned s_dbg_turn_held;
+
+static void hold_body_track(void)
+{
+    uint32_t hdr = MEM32(PLAYERS_ARRAY_PTR), unit = 0xFFFFFFFFu, idx, objs, e, d;
+    const float *p;
+    if (hdr >= 0x80000000u && hdr < GUEST_HIGH_END && MEM32(hdr + 0x2C) == DATA_ARRAY_SIG &&
+        (MEM32(MEM32(hdr + ARRAY_DATA)) & 0xFFFFu))
+        unit = MEM32(MEM32(hdr + ARRAY_DATA) + PLAYER_UNIT);
+    idx = unit & 0xFFFFu;
+    objs = MEM32(OBJECT_ARRAY_PTR);
+    if (unit == 0xFFFFFFFFu || idx >= MAX_OBJECTS || objs < 0x80000000u || objs >= GUEST_HIGH_END ||
+        MEM32(objs + 0x2C) != DATA_ARRAY_SIG) {
+        s_hold_body_still = 0;
+        return;
+    }
+    e = MEM32(objs + ARRAY_DATA) + idx * 12u;
+    d = MEM32(e + 8);
+    if ((MEM32(e) & 0xFFFFu) != unit >> 16 || d < 0x80000000u || d >= GUEST_HIGH_END) {
+        s_hold_body_still = 0;
+        return;
+    }
+    /* a blended body is drawn between its places: its last update's place is what the game made */
+    p = s_on > 0 && s_obj[idx].handle == unit && s_obj[idx].cur ? s_obj[idx].cur : guest_floats(d + OBJECT_POSITION);
+    if (!s_hold_body_still || dist2(p, s_hold_body) > 1e-8f)
+        s_hold_body_still = 1;
+    else if (s_hold_body_still < 1000u)
+        s_hold_body_still++;
+    memcpy(s_hold_body, p, sizeof s_hold_body);
+}
 
 static void turn_hold(uint32_t camera, uint32_t camera2)
 {
@@ -2464,6 +2556,9 @@ static void turn_hold(uint32_t camera, uint32_t camera2)
     int same_place = s_hold_have && camera == s_hold_va && dist2(c, s_hold_last) < 1e-8f;   /* remade each frame */
     /* moving: the place changed one or two frames ago, at the last update */
     int hold = same_place && s_hold_still <= 2 && tick != s_hold_tick && memcmp(c + 3, s_hold_last + 3, 6 * sizeof(float));
+    hold_body_track();
+    if (s_hold_body_still > 3)              /* the body stays: only the head moves the eyes */
+        hold = 0;
     memcpy(s_hold_raw, c, sizeof s_hold_raw);
     if (hold) {
         memcpy(s_hold_shown, c, sizeof s_hold_shown);

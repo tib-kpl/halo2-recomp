@@ -38,6 +38,10 @@ typedef struct Halo2Settings {
                            * nvnet_link.c); default on; live; settings.ini [network] xlinkkai */
     int public_server;    /* 0/1: list the public online servers (h2_public_servers.h) in System Link's Available
                            * Games; default on; live; never on a dedicated server; [network] public_server */
+    int mic_mode;         /* the microphone (voice chat): 0 off (default), 1 always on, 2 push to talk; live */
+    int mic_volume;       /* percent, 25..300 */
+    int mic_auto;         /* 0/1: automatic level */
+    int mic_noise;        /* noise gate: 0 off, 1 low, 2 medium (default), 3 high */
     int vol_master, vol_music, vol_dialogue, vol_effects, vol_ambient;
                           /* volume percent 0-100 (h2_audio.c): master (all sound), and by the game's sound classes;
                            * default 100; live; [audio] master, music, dialogue, effects, ambient */

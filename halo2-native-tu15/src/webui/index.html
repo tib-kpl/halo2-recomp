@@ -134,7 +134,7 @@ td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
       <span class="muted">Empty score or time: the game type's own. Saved to server.ini; the running match keeps its settings.</span>
     </div>
     <div id="community" class="muted" style="margin-top:6px;display:none"></div>
-    <div id="packNote" class="muted" style="margin-top:6px;display:none">Maps marked Map Pack need the Halo 2 Multiplayer Map Pack. A player without it doesn't hold the server up: the playlist skips those maps while they're in the lobby. When the players vote for such a map it is played: whoever lacks it is told how to add it and leaves the lobby as it starts. Players see this playlist without the password on this page's sign-in screen.</div>
+    <div id="packNote" class="muted" style="margin-top:6px;display:none">Maps marked Map Pack need the Halo 2 Multiplayer Map Pack (Uplift and District: the Halo 2 for Windows Vista disc). A player without it doesn't hold the server up: the playlist skips those maps while they're in the lobby. When the players vote for such a map it is played: whoever lacks it is told how to add it and leaves the lobby as it starts. Players see this playlist without the password on this page's sign-in screen.</div>
   </section>
 
   <section class="card">
@@ -205,8 +205,8 @@ async function api(path, form) {
   if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
   return j;
 }
-const PACK_NOTE = "Maps marked Map Pack need the Halo 2 Multiplayer Map Pack. Without it you can still play here: " +
-  "the server skips those maps while you're in the lobby. To add them, use your Map Pack disc in Config.exe (EXTRAS) " +
+const PACK_NOTE = "Maps marked Map Pack need the Halo 2 Multiplayer Map Pack (Uplift and District: the Halo 2 for Windows Vista disc). Without it you can still play here: " +
+  "the server skips those maps while you're in the lobby. To add them, use your disc in Config.exe (EXTRAS) " +
   "or the Map Pack page in Setup.";
 // for players, without the password: what this server plays (GET /api/info)
 async function loadPubInfo() {
@@ -349,7 +349,7 @@ function renderPlaylist() {
     {
       const isPack = m => S && (S.pack_maps || []).some(x => x.toLowerCase() === String(m).toLowerCase());
       const t = document.createElement("span"); t.className = "tag pack"; t.textContent = "Map Pack";
-      t.title = "Needs the Multiplayer Map Pack. Skipped while someone without it is in the lobby.";
+      t.title = "Needs the Multiplayer Map Pack (Uplift and District: the Halo 2 for Windows Vista disc). Skipped while someone without it is in the lobby.";
       const s = sel(tables.maps, e.map, v => { e.map = v; t.style.display = isPack(v) ? "" : "none"; setDirty(true); });
       t.style.display = isPack(e.map) ? "" : "none";
       const w = document.createElement("span"); w.append(s, t); td(w);

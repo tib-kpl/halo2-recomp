@@ -250,7 +250,8 @@ typedef struct { char id[80], name[48]; char map[MISS_MAPS][32]; int n; } WebMis
 static WebMiss s_miss[MISS_MAX];
 static int s_miss_n;                                   /* s_mod_cs */
 static const char *const s_pack_maps[] = { "Containment", "Warlock", "Sanctuary", "Turf", "Backwash", "Elongation",
-                                           "Gemini", "Relic", "Terminal", "Desolation", "Tombstone" };
+                                           "Gemini", "Relic", "Terminal", "Desolation", "Tombstone",
+                                           "Uplift", "District" };   /* these two from the Vista disc */
 static int is_pack_map(const char *nm)
 {
     int i;

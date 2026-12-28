@@ -548,6 +548,31 @@ NTSTATUS __stdcall xbox_NtReadFile(
     return st;
 }
 
+/* Reads a file from its start without a trace: no hook, and its position stays. Returns how many of `size` bytes could be
+ * read and puts the first `keep` into `first`. For a title that checks its own file before it needs it. */
+long long xbox_FileCheckRead(HANDLE h, uint32_t size, void *first, uint32_t keep)
+{
+    const uint32_t part = 1u << 18;
+    LARGE_INTEGER zero = {0}, pos = {0};
+    uint32_t at = 0;
+    uint8_t *b;
+    int moved;
+    if (xbox_vdisk_part(h) >= 0 || !(b = VirtualAlloc(NULL, part, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE))) return -1;
+    moved = SetFilePointerEx(h, zero, &pos, FILE_CURRENT);
+    while (at < size) {
+        OVERLAPPED ov = {0};
+        DWORD want = size - at < part ? size - at : part, got = 0;
+        ov.Offset = at;
+        if (!ReadFile(h, b, want, &got, &ov) || !got) break;
+        if (at < keep) memcpy((uint8_t *)first + at, b, got < keep - at ? got : keep - at);
+        at += got;
+        if (got < want) break;
+    }
+    if (moved) SetFilePointerEx(h, pos, NULL, FILE_BEGIN);
+    VirtualFree(b, 0, MEM_RELEASE);
+    return at;
+}
+
 /* A read lands in guest RAM: noted (before and after) for the GPU back end's texture checks,
  * which trust an unchanged texture between full compares (xbox_memory_layout.c). */
 extern ptrdiff_t g_xbox_mem_offset;
@@ -1775,6 +1800,25 @@ NTSTATUS __stdcall xbox_NtCreateFile(
 /* As in the Windows half: a title that watches some of its own files (Halo 2 co-op resync: its checkpoints) */
 void (*xbox_file_io_hook)(HANDLE h, int op, void *buffer, uint32_t bytes, const LARGE_INTEGER *offset);
 
+/* As in the Windows half */
+long long xbox_FileCheckRead(HANDLE h, uint32_t size, void *first, uint32_t keep)
+{
+    const uint32_t part = 1u << 18;
+    uint32_t at = 0;
+    uint8_t *b;
+    int fd;
+    if (xbox_vdisk_part(h) >= 0 || (fd = w32_handle_fd(h)) < 0 || !(b = malloc(part))) return -1;
+    while (at < size) {
+        ssize_t got = pread(fd, b, size - at < part ? size - at : part, (off_t)at);
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) break;
+        if (at < keep) memcpy((uint8_t *)first + at, b, (uint32_t)got < keep - at ? (size_t)got : keep - at);
+        at += (uint32_t)got;
+    }
+    free(b);
+    return at;
+}
+
 NTSTATUS __stdcall xbox_NtReadFile(
     HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext,
     PXBOX_IO_STATUS_BLOCK IoStatusBlock, PVOID Buffer, ULONG Length,
@@ -2148,7 +2192,8 @@ NTSTATUS __stdcall xbox_NtSetInformationFile(
                 save_guard_forget(FileHandle);
                 if (p) {
                     xbox_log(XBOX_LOG_INFO, XBOX_LOG_FILE, "delete %s", p);
-                    unlink(p);
+                    /* a folder too: a deleted save or profile left an empty one behind */
+                    if (unlink(p) != 0 && (errno == EISDIR || errno == EPERM)) rmdir(p);
                 }
             }
             IoStatusBlock->Status = STATUS_SUCCESS;

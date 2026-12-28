@@ -46,6 +46,15 @@ final class TouchPad extends View {
         boolean stick() { return key.equals("STICK"); }
     }
 
+    /* Talk (voice chat's push to talk; the user, 2026-12-28): at the top left while the microphone is on push to talk, in the
+     * menus and the lobby in the corner, in a match right of the HUD's grenades (and the left weapon's ammo, dual wield).
+     * Not part of the layouts (nor of touch_layout.txt); it opens the microphone itself (app_touch.c), so the game sees no
+     * button: players near you hear it, and Light (White) still talks to the whole team. */
+    private static final int TALK = 256;
+    private final Btn mTalk = new Btn("TALK", "", "TALK", 0, TALK, false);
+    private boolean mTalkOn;
+    private boolean talkShown() { return mTalkOn && !mEdit; }
+
     private static final String GEAR = "GEAR";      /* the settings menu */
 
     /* what a control can be, in the Add list's order; the move stick is for playing only */
@@ -398,6 +407,9 @@ final class TouchPad extends View {
                 b.cy = Math.max(0, Math.min(b.cy, mH));
                 if (b.stick()) mStickR = b.pr;
             }
+        mTalk.pr = 24 * u;
+        mTalk.cx = mIl + mTalk.pr + (mInPlay ? mH * 0.26f : 6 * u);     /* the HUD's size goes with the screen's height */
+        mTalk.cy = mIt + mTalk.pr + 6 * u;
         mLaidOut = true;
     }
 
@@ -426,27 +438,30 @@ final class TouchPad extends View {
         postDelayed(new Runnable() {
             @Override public void run() {
                 if (!mLayoutLoaded) layoutLoad();
-                int on, alpha, size, look, play, style, tap;
+                int on, alpha, size, look, play, style, tap, mic;
                 try {
                     on = MainActivity.nativeSettingValue("touch_controls");
                     alpha = MainActivity.nativeSettingValue("touch_opacity");
                     size = MainActivity.nativeSettingValue("touch_size");
                     look = MainActivity.nativeSettingValue("touch_look");
                     tap = MainActivity.nativeSettingValue("touch_double_tap");
+                    mic = MainActivity.nativeSettingValue("mic_mode");
                     play = nativeTouchInPlay();
                     style = nativeBtnStyle();
-                } catch (Throwable t) { on = -1; alpha = 50; size = 100; look = 100; play = 0; style = 0; tap = 0; }
+                } catch (Throwable t) { on = -1; alpha = 50; size = 100; look = 100; play = 0; style = 0; tap = 0; mic = 0; }
                 boolean redraw = false;
                 if (on >= 0 && (on != 0) != mEnabled) { mEnabled = on != 0; releaseAll(); redraw = true; }
                 if (alpha > 0 && alpha != mAlpha) { mAlpha = alpha; redraw = true; }
                 if (size > 0 && size != mSize) { mSize = size; layout(); redraw = true; }
                 if (look > 0) mLook = look;
                 mDoubleTap = tap > 0;
+                if ((mic == 2) != mTalkOn) { mTalkOn = mic == 2; releaseAll(); redraw = true; }
                 if (style != mStyle) { mStyle = style; redraw = true; }
                 if ((play != 0) != mInPlay) {
                     mInPlay = play != 0;
                     releaseAll();               /* a held button or stick does not carry into the other layout */
                     if (!mEdit) mBtns = mInPlay ? mPlay : mMenu;
+                    if (mW > 0) layout();       /* Talk's place */
                     redraw = true;
                 }
                 if (redraw) invalidate();
@@ -469,6 +484,7 @@ final class TouchPad extends View {
         for (int i = 0; i < mKind.length; i++) { mKind[i] = F_NONE; mOn[i] = null; }
         for (Btn b : mPlay) b.held = 0;
         for (Btn b : mMenu) b.held = 0;
+        mTalk.held = 0;
         mStickId = -1;
         mLx = mLy = 0;
         java.util.Arrays.fill(mFire, false);
@@ -480,6 +496,7 @@ final class TouchPad extends View {
         int w = 0, a = 0;
         if (shown() && !mEdit) {
             for (Btn b : mBtns) if (b.held > 0) { w |= b.wbit; a |= b.abit; }
+            if (talkShown() && mTalk.held > 0) a |= TALK;
             if (mInPlay && (mFireHeld > 0 || android.os.SystemClock.uptimeMillis() < mFireUntil)) a |= RT;
         }
         try { nativeTouchPad(w, a, mLx, mLy, shown()); } catch (Throwable t) { }
@@ -493,6 +510,7 @@ final class TouchPad extends View {
             float dx = x - b.cx, dy = y - b.cy, rr = b.pr * 1.2f, d = (dx * dx + dy * dy) / (rr * rr);
             if (d <= 1 && d < bd) { bd = d; best = b; }
         }
+        if (best == null && talkShown() && Math.hypot(x - mTalk.cx, y - mTalk.cy) <= mTalk.pr * 1.2f) best = mTalk;
         return best;
     }
 
@@ -651,30 +669,32 @@ final class TouchPad extends View {
             mFill.setColor(0xFFFFFF); mFill.setAlpha(Math.min(255, a * (mStickId >= 0 ? 4 : 3) / 4));
             c.drawCircle(kx, ky, mStickR * 0.42f, mFill);
         }
-        for (Btn b : mBtns) {
-            if (b.stick()) continue;
-            boolean down = b.held > 0;
-            mFill.setColor(down ? 0x4A90E2 : 0x000000);
-            mFill.setAlpha(down ? Math.min(255, a * 3 / 2) : a * 2 / 5);
-            c.drawCircle(b.cx, b.cy, b.pr, mFill);
-            mEdge.setColor(0xFFFFFF); mEdge.setAlpha(a);
-            c.drawCircle(b.cx, b.cy, b.pr, mEdge);
-            mText.setColor(0xFFFFFF); mText.setAlpha(Math.min(255, a * 3 / 2));
-            mSmall.setColor(0xFFFFFF); mSmall.setAlpha(Math.min(255, a * 3 / 2));
-            if (b.key.equals(GEAR)) { gear(c, b.cx, b.cy, b.pr * 0.58f, mText); continue; }
-            String letter = face(b.letter), label = face(b.label);
-            if (!letter.isEmpty() && !label.isEmpty()) {
-                mText.setTextSize(b.pr * 0.62f);
-                c.drawText(letter, b.cx, b.cy + b.pr * 0.12f, mText);
-                mSmall.setTextSize(Math.max(9 * mDensity, b.pr * 0.30f));
-                c.drawText(label, b.cx, b.cy + b.pr * 0.55f, mSmall);
-            } else {
-                String t = letter.isEmpty() ? label : letter;
-                Paint p = b.letter.isEmpty() ? mSmall : mText;
-                p.setTextSize(b.letter.isEmpty() ? Math.max(9 * mDensity, b.pr * 0.42f) : b.pr * 0.8f);
-                Paint.FontMetrics fm = p.getFontMetrics();
-                c.drawText(t, b.cx, b.cy - (fm.ascent + fm.descent) / 2, p);
-            }
+        for (Btn b : mBtns) if (!b.stick()) button(c, b, a);
+        if (talkShown()) button(c, mTalk, a);
+    }
+
+    private void button(Canvas c, Btn b, int a) {
+        boolean down = b.held > 0;
+        mFill.setColor(down ? 0x4A90E2 : 0x000000);
+        mFill.setAlpha(down ? Math.min(255, a * 3 / 2) : a * 2 / 5);
+        c.drawCircle(b.cx, b.cy, b.pr, mFill);
+        mEdge.setColor(0xFFFFFF); mEdge.setAlpha(a);
+        c.drawCircle(b.cx, b.cy, b.pr, mEdge);
+        mText.setColor(0xFFFFFF); mText.setAlpha(Math.min(255, a * 3 / 2));
+        mSmall.setColor(0xFFFFFF); mSmall.setAlpha(Math.min(255, a * 3 / 2));
+        if (b.key.equals(GEAR)) { gear(c, b.cx, b.cy, b.pr * 0.58f, mText); return; }
+        String letter = face(b.letter), label = face(b.label);
+        if (!letter.isEmpty() && !label.isEmpty()) {
+            mText.setTextSize(b.pr * 0.62f);
+            c.drawText(letter, b.cx, b.cy + b.pr * 0.12f, mText);
+            mSmall.setTextSize(Math.max(9 * mDensity, b.pr * 0.30f));
+            c.drawText(label, b.cx, b.cy + b.pr * 0.55f, mSmall);
+        } else {
+            String t = letter.isEmpty() ? label : letter;
+            Paint p = b.letter.isEmpty() ? mSmall : mText;
+            p.setTextSize(b.letter.isEmpty() ? Math.max(9 * mDensity, b.pr * 0.42f) : b.pr * 0.8f);
+            Paint.FontMetrics fm = p.getFontMetrics();
+            c.drawText(t, b.cx, b.cy - (fm.ascent + fm.descent) / 2, p);
         }
     }
 
