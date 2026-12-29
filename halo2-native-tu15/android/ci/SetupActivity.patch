@@ -1,5 +1,5 @@
 diff --git a/halo2-native-tu15/android/app/java/org/halo2recomp/game/SetupActivity.java b/halo2-native-tu15/android/app/java/org/halo2recomp/game/SetupActivity.java
-index b777033..b556a21 100644
+index e22e11d..9858d1b 100644
 --- a/halo2-native-tu15/android/app/java/org/halo2recomp/game/SetupActivity.java
 +++ b/halo2-native-tu15/android/app/java/org/halo2recomp/game/SetupActivity.java
 @@ -8,6 +8,7 @@ import android.graphics.Typeface;
@@ -27,7 +27,7 @@ index b777033..b556a21 100644
  
      /* the game files already there: where app_android.c / MainActivity look */
      private boolean installed() {
-@@ -107,7 +111,7 @@ public class SetupActivity extends Activity {
+@@ -122,7 +126,7 @@ public class SetupActivity extends Activity {
          col.addView(text("The game is installed from your own copy of Halo 2. Pick its disc image (.iso or .xiso); "
                  + "the game's files are copied out of it and checked, and title update 1.5 is applied. If you have the "
                  + "Halo 2 Multiplayer Map Pack disc image, pick it too for its maps. This needs about 5 GB of free "
@@ -36,8 +36,8 @@ index b777033..b556a21 100644
  
          col.addView(text("1. Halo 2 disc image (needed)", 17, 0xFF8CC8FF, true));
          mGameBtn = button("Choose the Halo 2 disc image");
-@@ -123,6 +127,8 @@ public class SetupActivity extends Activity {
-         mMappackName = text("Skipped: the game runs without it", 14, 0xFFA0AAB4, false);
+@@ -138,6 +142,8 @@ public class SetupActivity extends Activity {
+         mMappackName = text("Skipped: it can be added later (settings menu, Game > Add maps)", 14, 0xFFA0AAB4, false);
          col.addView(mMappackName);
  
 +        addStorageChoice(col);
@@ -45,7 +45,7 @@ index b777033..b556a21 100644
          mInstall = button("Install");
          mInstall.setEnabled(false);
          mInstall.setAlpha(0.4f);
-@@ -148,6 +154,44 @@ public class SetupActivity extends Activity {
+@@ -163,6 +169,44 @@ public class SetupActivity extends Activity {
          mGameBtn.requestFocus();      /* a controller's d-pad moves between the buttons */
      }
  
@@ -90,7 +90,7 @@ index b777033..b556a21 100644
      private void pick(int which) {
          if (mRunning) return;
          Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-@@ -206,7 +250,7 @@ public class SetupActivity extends Activity {
+@@ -221,7 +265,7 @@ public class SetupActivity extends Activity {
  
      private void install() {
          if (mRunning || mGame == null) return;
