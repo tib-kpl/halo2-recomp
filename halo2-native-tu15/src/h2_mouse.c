@@ -183,6 +183,8 @@ static int game_menu_open(void)
         return 0;
     return MEM32(o) == PAUSE_MENU_VTABLE;
 }
+/* a menu of the game's holds the controls in play (h2_padmap.c) */
+int h2_mouse_menu_open(void) { return game_menu_open() || game_time_paused(); }
 
 static float getf(uint32_t va) { uint32_t u = MEM32(va); float f; memcpy(&f, &u, 4); return f; }
 static void putf(uint32_t va, float f) { uint32_t u; memcpy(&u, &f, 4); MEM32(va) = u; }

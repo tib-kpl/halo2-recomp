@@ -307,6 +307,9 @@ class Result:
         return "Result(%r, %r, %r)" % (self.ok, self.text, self.kind)
 
 
+EE_UNPROVEN = "(not verified yet)"      # the end of step 1's line until the BIOS has opened the EEPROM
+
+
 class Identity:
     """The four steps. After any call read the texts: eeprom_status, bios_status, key_status, drive_status, status;
     eeprom_path and drive_path are for the fields, key_text (secret: a masked field) is the hard-drive key as typed
@@ -331,6 +334,7 @@ class Identity:
         self._eekey = self._hd = None       # the BIOS's EEPROM key that opened it, the hard-drive key sealed inside
         self._titlekeys = None
         self._sectors = None                # drive sectors 9-19, once checked
+        self._new = False                   # something proven or found since the last save
         self._update()
 
     def _data(self, *rel):
@@ -350,6 +354,10 @@ class Identity:
         """Steps 1-3 done: save() and recover() are locked until this is True."""
         return bool(self._ee and self._eekey and self._hd and self._titlekeys) and self._key_state() == 1
 
+    def unsaved(self):
+        """Verified, with something save() has not written yet: the window's own SAVE must not drop it."""
+        return self._new and self.verified()
+
     def _update(self):
         if not self.key_text:
             self.key_status = "Needed: your console's hard-drive key (32 hex digits), or let your BIOS fill it in."
@@ -360,6 +368,8 @@ class Identity:
                 0: "This is NOT the hard-drive key sealed in this EEPROM: it is another console's, or mistyped.",
                 1: "OK: verified. It is the hard-drive key sealed in your console's EEPROM.",
             }[self._key_state()]
+        if self._ee and self._eekey and self.eeprom_status.endswith(EE_UNPROVEN):   # the BIOS opened it
+            self.eeprom_status = self.eeprom_status.replace("Read: ", "OK: ", 1)[:-len(EE_UNPROVEN)] + "(verified)"
         if not self.verified():
             self.status = "Locked: nothing is saved or sent until steps 1-3 are verified."
         elif not self.status or self.status.startswith("Locked"):
@@ -416,7 +426,7 @@ class Identity:
             self._ee = b
             serial = "".join(chr(c) if 32 <= c < 127 else "?" for c in b[0x3C:0x40])
             self.eeprom_status = ("Read: console serial number ending ...%s, network address %02X:%02X:%02X:.. "
-                                  "(not verified yet)" % (serial, b[0x40], b[0x41], b[0x42]))
+                                  "%s" % (serial, b[0x40], b[0x41], b[0x42], EE_UNPROVEN))
         self._update()
         return self._ee is not None
 
@@ -458,6 +468,7 @@ class Identity:
             return False
         self.bios_status = ("OK: your BIOS (MCPX %s) unlocked this EEPROM: it was made by a real console. Halo 2's title "
                             "keys are ready." % rev)
+        self._new = True
         if not self.key_text:               # no key typed: the sealed one
             self.key_text = self._hd.hex().upper()
         self._update()
@@ -537,6 +548,7 @@ class Identity:
             self.drive_status = "No Xbox Live accounts in that file (sectors 9-19 are empty)."
             return False
         self._sectors, self.gamertags = sectors, tags
+        self._new = True
         self.drive_status = ("Found account(s) %s; they are added when you Save." % ", ".join(tags) if tags else
                              "Found the machine account but no player accounts.")
         return True
@@ -594,6 +606,7 @@ class Identity:
                 _write_file(os.path.join(d, "eepromkey.bin"), self._eekey) and
                 _write_file(os.path.join(d, "titlekeys.bin"), self._titlekeys)):
             return Result(False, "Your identity could not be saved to the data folder (Identity).", "error")
+        self._new = False
         return Result(True, "", "info")
 
     def save(self):

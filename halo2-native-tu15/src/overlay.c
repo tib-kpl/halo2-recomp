@@ -65,24 +65,27 @@ enum { MODE_NONE, MODE_QUIT, MODE_SET, MODE_BUILD, MODE_VOTE };   /* VOTE: the s
 /* gpu/d3d11_backend.c: the first-start shader build (rc_prebuild_scan). */
 int halo2_shader_build_status(int *done, int *total);
 void halo2_shader_build_background(void);
-/* The first five pages are the table's tabs (SU_TAB_*). */
+/* The first six pages are the table's tabs (SU_TAB_*). */
 #ifndef H2_DOWNLOADER
-enum { PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_GAMEPLAY, PAGE_NETWORK, PAGE_AUDIO, PAGE_CONTROLS, PAGE_EXTRAS, PAGE_COUNT };
+enum { PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_GAMEPLAY, PAGE_NETWORK, PAGE_AUDIO, PAGE_PAD, PAGE_CONTROLS, PAGE_EXTRAS, PAGE_COUNT };
 #else
-enum { PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_GAMEPLAY, PAGE_NETWORK, PAGE_AUDIO, PAGE_CONTROLS, PAGE_COUNT, PAGE_EXTRAS = -100 };
+enum { PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_GAMEPLAY, PAGE_NETWORK, PAGE_AUDIO, PAGE_PAD, PAGE_CONTROLS, PAGE_COUNT, PAGE_EXTRAS = -100 };
 #endif
 enum { M_AIM, M_SENS, M_INV };
 static void extras_page_shown(void);
 
-static const char *const TABS[7] = { "DISPLAY", "GRAPHICS", "GAMEPLAY", "NETWORK", "AUDIO", "CONTROLS", "EXTRAS" };
-static const int TAB_ICON[7] = { UI_ICON_DISPLAY, UI_ICON_GRAPHICS, UI_ICON_GAMEPLAY, UI_ICON_NETWORK, UI_ICON_AUDIO,
-                                 UI_ICON_CONTROLS, UI_ICON_EXTRAS };
-/* The settings tabs' art panel titles, and the help box's text while no setting is selected. */
-static const char *const PAGE_TITLE[5] = { "Display", "Graphics", "Gameplay", "Network", "Audio" };
-static const char *const PAGE_ABOUT[5] = {
+static const char *const TABS[8] = { "DISPLAY", "GRAPHICS", "GAMEPLAY", "NETWORK", "AUDIO", "CONTROLLER", "CONTROLS", "EXTRAS" };
+static const int TAB_ICON[8] = { UI_ICON_DISPLAY, UI_ICON_GRAPHICS, UI_ICON_GAMEPLAY, UI_ICON_NETWORK, UI_ICON_AUDIO,
+                                 UI_ICON_CONTROLS, UI_ICON_KEYS, UI_ICON_EXTRAS };
+/* The settings tabs' art panel titles, and the help box's text while no setting is selected. Only the settings
+ * pages draw them, but one for every tab: draw_settings reads s_page again for the art panel, and a tab change between
+ * that and the page's own check (moving quickly to EXTRAS) read past the end (ipkpjersi, #78). */
+static const char *const PAGE_TITLE[8] = { "Display", "Graphics", "Gameplay", "Network", "Audio", "Controller", "Controls", "Extras" };
+static const char *const PAGE_ABOUT[8] = {
     "How the game fills your screen.", "Picture quality and smoothness.",
     "The view, the HUD and the language.", "Playing with others over System Link.",
-    "Volume, speakers and the room's echo.",
+    "Volume, speakers and the room's echo.", "Which button does what while you play.",
+    "Keys and mouse.", "Your Map Pack disc's maps and bonus videos.",
 };
 
 static HWND s_game, s_hwnd;
@@ -103,8 +106,13 @@ static int s_quit_yes;          /* quit prompt: Yes selected (No is the default)
 static int s_restart_prompt;    /* the prompt open is RESTART GAME, not QUIT GAME */
 static int s_lang_running = -1; /* the language the game started with (its text) */
 static int s_lang_asked = -1;   /* the language the player already said NO to */
+/* and with another System Link choice: its key is taken at a start, and with the consoles' key no Recomp server
+ * answers this game (user, 2026-12-28: the public server was missing from the list with nothing to say why) */
+static int s_link_running = -1; /* the System Link choice the game started with (1: Xbox and xemu) */
+static int s_link_asked = -1;   /* the choice the player already said NO to */
 static char s_status[256];
 static Halo2Settings s_edit;
+static int link_changed(void) { return s_link_running >= 0 && s_edit.syslink_consoles != s_link_running && syslink_shown(); }
 static KbMap s_map;
 static int s_unblock;
 static WORD s_pad_prev;
@@ -117,6 +125,7 @@ static RECT s_upd_r;            /* the UPDATE button, in window coordinates */
 static RECT s_tab_r[6];
 static RECT s_row_r[SU_COUNT], s_prev_r[SU_COUNT], s_next_r[SU_COUNT];   /* a settings tab */
 static RECT s_btn_r[2];                                                /* CLOSE MENU, QUIT GAME (every tab) */
+static RECT s_padreset_r;                                             /* CONTROLLER page: Reset to Default */
 static UiHit s_hits[160];                                              /* CONTROLS page */
 static int s_nhits;
 static RECT s_quit_r[2];                                               /* NO, YES */
@@ -289,7 +298,8 @@ static void note_paint(const char *text)
     HDC sdc, mem;
     HBITMAP bm, old;
     HFONT font, oldf;
-    int fh, w, h, i;
+    WCHAR wt[260];                                /* UTF-8, as the menus' translations are */
+    int fh, w, h, i, wn;
 
     if (!s_note_hwnd || !s_game || !GetClientRect(s_game, &cr) || cr.bottom <= 0 || !ClientToScreen(s_game, &o))
         return;
@@ -299,7 +309,9 @@ static void note_paint(const char *text)
     font = CreateFontA(-fh, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                        CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, "Segoe UI");
     oldf = SelectObject(mem, font);
-    GetTextExtentPoint32A(mem, text, (int)strlen(text), &ts);
+    wn = MultiByteToWideChar(CP_UTF8, 0, text, -1, wt, 260) - 1;
+    if (wn < 0) wn = 0;
+    GetTextExtentPoint32W(mem, wt, wn, &ts);
     w = ts.cx + fh * 2;
     if (w > cr.right - 16) w = cr.right - 16;
     if (w < 64) w = 64;
@@ -324,7 +336,7 @@ static void note_paint(const char *text)
     SetBkMode(mem, TRANSPARENT);
     SetTextColor(mem, RGB(255, 255, 255));
     SetRect(&tr, 0, 0, w, h);
-    DrawTextA(mem, text, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    DrawTextW(mem, wt, wn, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     GdiFlush();
     for (i = 0; i < w * h; i++) {                 /* white text over a 70 % black box, premultiplied */
         unsigned v = px[i] & 0xFF;
@@ -945,12 +957,28 @@ int halo2_overlay_active(void)
     return InterlockedCompareExchange(&s_mode, 0, 0) != MODE_NONE;
 }
 
+/* Under Wine (Proton) a window that covers its whole monitor is made a fullscreen window, and with the game fullscreen
+ * the overlay covered it too: KWin then kept swapping the two fullscreen windows, and the picture flickered between the
+ * game and the menu (2026-12-28; windowed it did not). There the overlay stops one pixel short of the bottom. */
+static void wine_not_fullscreen(RECT *r)
+{
+    static int wine = -1;
+    MONITORINFO mi;
+    if (wine < 0) wine = GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version") != NULL;
+    mi.cbSize = sizeof mi;
+    if (!wine || !GetMonitorInfoA(MonitorFromRect(r, MONITOR_DEFAULTTONEAREST), &mi)) return;
+    if (r->left <= mi.rcMonitor.left && r->top <= mi.rcMonitor.top && r->right >= mi.rcMonitor.right &&
+        r->bottom >= mi.rcMonitor.bottom)
+        r->bottom = mi.rcMonitor.bottom - 1;
+}
+
 static void layout_overlay(HWND owner)
 {
     RECT r;
     if (!s_hwnd || !owner || !GetClientRect(owner, &r))
         return;
     MapWindowPoints(owner, NULL, (POINT *)&r, 2);
+    wine_not_fullscreen(&r);
     SetWindowPos(s_hwnd, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top,
                  SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
@@ -979,6 +1007,10 @@ static void close_overlay(void)
     if (s_mode == MODE_SET && s_lang_running >= 0 && s_edit.language != s_lang_running
         && s_edit.language != s_lang_asked) {
         open_restart();                  /* a new language: ask to restart before the menu goes */
+        return;
+    }
+    if (s_mode == MODE_SET && link_changed() && s_edit.syslink_consoles != s_link_asked) {
+        open_restart();                  /* the same for System Link's players */
         return;
     }
 #ifndef H2_DOWNLOADER
@@ -1207,11 +1239,13 @@ static void open_restart(void)
     s_quit_yes = 1;
     s_restart_prompt = 1;
     s_lang_asked = s_edit.language;     /* NO: not asked again for this language */
+    s_link_asked = s_edit.syslink_consoles;
     InterlockedExchange(&s_listen, 0);
     InterlockedExchange(&s_mode, MODE_QUIT);
     pointer_to_menu();
     layout_overlay(s_game);
-    fprintf(stderr, "[OVERLAY] restart prompt (language %d, running %d)\n", s_edit.language, s_lang_running);
+    fprintf(stderr, "[OVERLAY] restart prompt (language %d, running %d; System Link %d, running %d)\n", s_edit.language, s_lang_running,
+            s_edit.syslink_consoles, s_link_running);
 }
 
 #ifndef H2_DOWNLOADER
@@ -1286,7 +1320,7 @@ static void prompt_yes(void)
                 CloseHandle(pi.hProcess);
             }
         }
-        fprintf(stderr, "[OVERLAY] restart confirmed (new language)\n");
+        fprintf(stderr, "[OVERLAY] restart confirmed\n");
         fflush(stderr);
         s_restart_prompt = 0;
     }
@@ -1303,9 +1337,11 @@ static void prompt_no(void)
 
 static int opt_page(void) { return s_page >= 0 && s_page < PAGE_CONTROLS; }
 static void page_ids(void) { s_nids = opt_page() ? su_tab_rows(s_page, s_ids, SU_COUNT) : 0; }
-static int row_close(void) { return s_nids; }
-static int row_quit(void) { return s_nids + 1; }
-static int row_update(void) { return s_nids + 2; }
+/* the CONTROLLER tab's Reset to Default, under its settings */
+static int row_padreset(void) { return s_page == PAGE_PAD ? s_nids : -100; }
+static int row_close(void) { return s_nids + (s_page == PAGE_PAD); }
+static int row_quit(void) { return row_close() + 1; }
+static int row_update(void) { return row_close() + 2; }
 
 static void open_settings(void)
 {
@@ -1315,6 +1351,8 @@ static void open_settings(void)
     halo2_settings_copy(&s_edit);
     if (s_lang_running < 0)
         s_lang_running = s_edit.language;   /* the first open: what the game loaded at its start */
+    if (s_link_running < 0)
+        s_link_running = s_edit.syslink_consoles;
     halo2_install_root(root, sizeof root);
     kb_load(root, &s_map);
     s_sel = 0;
@@ -1336,7 +1374,7 @@ static int clamp_to(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi :
 static int page_rows(void)
 {
     if (s_page == PAGE_EXTRAS) return 5;          /* the videos (extras.c); only installed ones are selected */
-    if (s_page == PAGE_CONTROLS) return ui_controls_rows() + 1;   /* + RESET TO DEFAULT */
+    if (s_page == PAGE_CONTROLS) return ui_controls_rows() + 2;   /* + Reset to Default, Clear All */
     return s_nids + 2 + update_available();      /* the settings, CLOSE MENU, QUIT GAME, UPDATE */
 }
 
@@ -1517,7 +1555,36 @@ static void bind_key(const char *name)
 /* The CONTROLS page's RESET TO DEFAULT (the row under the mouse settings): every key back to the install's
  * keymap.ini, and the three mouse settings to their defaults. It asks once more (a second press). */
 static int s_reset_armed;
+static int s_clear_armed;       /* Clear All asks once more too */
 static int row_reset(void) { return kb_action_count + UI_MOUSE_ROWS; }
+static int row_clear(void) { return row_reset() + 1; }
+
+/* the controls page's Clear All: no key on any action, for a player who sets every one. The menus keep working:
+ * h2_keys.c gives them the arrows, Enter, Space and Backspace while those have no action. */
+static void clear_press(void)
+{
+    if (!s_clear_armed) {
+        s_clear_armed = 1;
+        snprintf(s_status, sizeof s_status, "%s", T("Press Clear All again to take every key off every action."));
+        return;
+    }
+    s_clear_armed = 0;
+    kb_clear_all(&s_map);
+    save_binds();
+    snprintf(s_status, sizeof s_status, "%s", T("Every key is cleared. The arrows, Enter, Space and Backspace still work the menus."));
+    fprintf(stderr, "[F1] every key cleared\n");
+}
+
+/* the controller page's Reset to Default */
+static void pad_reset_press(void)
+{
+    static const int d[H2P_COUNT] = H2P_DEFAULTS;
+    if (!s_reset_armed) { s_reset_armed = 1; return; }
+    s_reset_armed = 0;
+    memcpy(s_edit.pad, d, sizeof s_edit.pad);
+    halo2_settings_apply(&s_edit, 1);
+    fprintf(stderr, "[F1] controller buttons reset to the defaults\n");
+}
 
 static void reset_press(void)
 {
@@ -1557,6 +1624,10 @@ static void activate(int item)
             reset_press();
             return;
         }
+        if (item == row_clear()) {
+            clear_press();
+            return;
+        }
         if (item >= 0 && item < kb_action_count) {
             s_status[0] = 0;
             memset(s_mouse_prev, 1, sizeof s_mouse_prev);   /* only a new press counts */
@@ -1576,7 +1647,9 @@ static void activate(int item)
         if (tj_state() == TJ_RUNNING) tj_stop();
         else { halo2_install_root(root, sizeof root); tj_start(root); }
         fprintf(stderr, "[TEXTURES] download %s from the F1 menu\n", tj_state() == TJ_RUNNING ? "started" : "stopping");
-    } else if (item == row_update())
+    } else if (item == row_padreset())
+        pad_reset_press();
+    else if (item == row_update())
         start_update();
     else if (item == row_close())
         close_overlay();
@@ -1592,14 +1665,14 @@ static void draw_settings(HDC hdc, int w, int h)
 {
     UiFonts f;
     RECT all, band, strip, box, foot;
-    float sc = (float)w / 960.0f;
+    float sc = (float)w / 1040.0f;    /* eight tabs (960 for seven) */
     int bw, bh, x, y, i;
     const char *hint;
 
     if ((float)h / 868.0f < sc)
         sc = (float)h / 868.0f;
     ui_fonts_make(&f, sc);
-    bw = ui_px(&f, 960);
+    bw = ui_px(&f, 1040);
     bh = ui_px(&f, 868);
     x = (w - bw) / 2;
     y = (h - bh) / 2;
@@ -1631,6 +1704,8 @@ static void draw_settings(HDC hdc, int w, int h)
         c.listening = s_listen;
         c.hover_row = c.hover_col = -1;
         if (s_sel != row_reset() && s_reset_armed) { s_reset_armed = 0; s_status[0] = 0; }
+        if (s_sel != row_clear() && s_clear_armed) { s_clear_armed = 0; s_status[0] = 0; }
+        c.button2 = s_clear_armed ? "Press again to clear" : "Clear All";
         c.button = s_reset_armed ? "Press again to reset" : "Reset to Default";
         for (i = 0; i < UI_MOUSE_ROWS; i++) {
             mouse_text(i, vals[i], sizeof vals[i]);
@@ -1647,7 +1722,8 @@ static void draw_settings(HDC hdc, int w, int h)
     } else {
         RECT art, help;
         int rx0 = x + ui_px(&f, 48), rx1 = x + ui_px(&f, 584), ry = y + ui_px(&f, 160), sel_id = -1;
-        int pitch = s_nids > 8 ? ui_px(&f, 424) / s_nids : ui_px(&f, 50);     /* a long tab stays above the help box */
+        int nrow = s_nids + (s_page == PAGE_PAD);       /* + its reset button */
+        int pitch = nrow > 8 ? ui_px(&f, 424) / nrow : ui_px(&f, 50);     /* a long tab stays above the help box */
         const char *why = NULL;
         for (i = 0; i < s_nids; i++) {
             RECT row;
@@ -1660,7 +1736,13 @@ static void draw_settings(HDC hdc, int w, int h)
             if (off) flags |= UI_ROW_OFF;
             if (su_rows[id].next_start) flags |= UI_ROW_NEXT_START;
             ui_setting_row(hdc, &f, &row, su_rows[id].label, val, i == s_sel, 0, flags, &s_prev_r[i], &s_next_r[i]);
-            if (i == s_sel) { sel_id = id; why = off; }
+            if (i == s_sel) { sel_id = id; why = off ? off : su_pad_note(id, s_edit.pad); }
+        }
+        if (s_page == PAGE_PAD) {
+            if (s_sel != row_padreset()) s_reset_armed = 0;
+            SetRect(&s_padreset_r, rx0, ry + s_nids * pitch + ui_px(&f, 3), rx1, ry + nrow * pitch);
+            ui_button(hdc, &f, &s_padreset_r, s_reset_armed ? "Press again to reset" : "Reset to Default",
+                      s_sel == row_padreset(), 0);
         }
         SetRect(&help, rx0, y + bh - ui_px(&f, 84) - ui_px(&f, 190), rx1, y + bh - ui_px(&f, 84));
         if (s_page == PAGE_GRAPHICS && !hires_installed() && tj_state() != TJ_IDLE) {
@@ -1671,6 +1753,14 @@ static void draw_settings(HDC hdc, int w, int h)
             SetRect(&bar, rx0, ry + 5 * ui_px(&f, 50) + ui_px(&f, 16), rx1, ry + 5 * ui_px(&f, 50) + ui_px(&f, 52));
             ui_progress(hdc, &f, &bar, tj_permille(), line, st == TJ_FAILED ? RGB(247, 148, 29) : 0);
         }   /* level with the art panel's foot */
+        if (s_page == PAGE_NETWORK && syslink_shown() && (s_edit.syslink_consoles || s_link_running == 1)) {
+            RECT wr;                             /* no Recomp server answers a game with the consoles' key */
+            SetRect(&wr, rx0, ry + s_nids * pitch + ui_px(&f, 14), rx1, ry + s_nids * pitch + ui_px(&f, 164));
+            ui_warn_box(hdc, &f, &wr, s_edit.syslink_consoles ? "PUBLIC SERVER HIDDEN" : "RESTART THE GAME",
+                        s_edit.syslink_consoles
+                        ? "System Link is set to Xbox and xemu, so USA West Slayer and other Recomp servers do not show up. For public server play, change it to Recomp players and restart the game."
+                        : "System Link is now set to Recomp players. The public server shows up after a restart.");
+        }
         if (sel_id >= 0)
             ui_help_box(hdc, &f, &help, su_rows[sel_id].label,
                         sel_id == SU_HIRES && !hires_installed()
@@ -1734,7 +1824,8 @@ static void draw_quit(HDC hdc, int w, int h, RECT *box)
     } else if (s_restart_prompt) {
         SetRect(&msg, box->left + ui_px(&f, 20), band.bottom + ui_px(&f, 4), box->right - ui_px(&f, 20),
                 band.bottom + ui_px(&f, 72));
-        ui_text(hdc, f.body, RGB(242, 246, 251), &msg, "Restart Halo 2 now to use the new language?",
+        ui_text(hdc, f.body, RGB(242, 246, 251), &msg, link_changed() ? "Restart Halo 2 now to use the new System Link setting?"
+                : "Restart Halo 2 now to use the new language?",
                 DT_CENTER | DT_WORDBREAK);
     } else {
         SetRect(&msg, box->left, band.bottom + ui_px(&f, 10), box->right, band.bottom + ui_px(&f, 54));
@@ -1968,14 +2059,38 @@ static void paint(void)
         ReleaseDC(s_hwnd, hdc);
         return;
     }
-    bm = CreateCompatibleBitmap(hdc, w, h);
-    old = SelectObject(mem, bm);
+    {   /* Every pixel opaque, and the whole window at the constant alpha (2026-12-28). GDI leaves each pixel's alpha
+         * at 0, which Windows ignores without AC_SRC_ALPHA; but this window is the quit prompt's too, whose
+         * per-pixel alpha makes Wine give it an ARGB visual, and from then on the compositor (KWin under
+         * Proton) showed the settings' zero alphas as they are: after one quit prompt, F1 opened an invisible menu
+         * that still took the input. */
+        BITMAPINFO bi;
+        unsigned int *px = NULL;
+        size_t i, n = (size_t)w * h;
+        memset(&bi, 0, sizeof bi);
+        bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+        bi.bmiHeader.biWidth = w;
+        bi.bmiHeader.biHeight = -h;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bm = CreateDIBSection(hdc, &bi, DIB_RGB_COLORS, (void **)&px, NULL, 0);
+        if (!bm || !px) {
+            if (bm) DeleteObject(bm);
+            DeleteDC(mem);
+            ReleaseDC(s_hwnd, hdc);
+            return;
+        }
+        old = SelectObject(mem, bm);
 #ifndef H2_DOWNLOADER
-    if (video_playing())
-        extras_draw_player(mem, &cr);          /* a bonus video over the whole picture */
-    else
+        if (video_playing())
+            extras_draw_player(mem, &cr);      /* a bonus video over the whole picture */
+        else
 #endif
-    draw_settings(mem, w, h);
+        draw_settings(mem, w, h);
+        GdiFlush();
+        for (i = 0; i < n; i++)
+            px[i] |= 0xFF000000u;
+    }
     size.cx = w;
     size.cy = h;
     src.x = src.y = 0;
@@ -1983,6 +2098,7 @@ static void paint(void)
     memset(&blend, 0, sizeof blend);
     blend.BlendOp = AC_SRC_OVER;
     blend.SourceConstantAlpha = video_playing() ? 255 : 242;
+    blend.AlphaFormat = AC_SRC_ALPHA;           /* the pixels' alpha (all opaque) times the constant */
     UpdateLayeredWindow(s_hwnd, hdc, &dst, &size, mem, &src, 0, &blend, ULW_ALPHA);
     SelectObject(mem, old);
     DeleteObject(bm);
@@ -2349,6 +2465,11 @@ static int on_mouse(UINT m, WPARAM w, LPARAM l)
     if (opt_page()) {
         if (update_available() && PtInRect(&s_upd_r, p))
             s_sel = row_update();                    /* pointing at UPDATE selects it */
+        if (s_page == PAGE_PAD && PtInRect(&s_padreset_r, p)) {
+            s_sel = row_padreset();
+            if (left) activate(s_sel);
+            return 1;
+        }
         for (i = 0; i < s_nids; i++) {
             if (!PtInRect(&s_row_r[i], p))
                 continue;

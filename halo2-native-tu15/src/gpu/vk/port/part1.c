@@ -1148,7 +1148,7 @@ static void rc_prebuild_start(void)
     fprintf(stderr, "[GPU-PSCACHE] %d known combiner shaders (%d from shader_keys.bin)\n",
             n, seed);
     rc_log_extra_keys(path, seed_path[0] ? seed_path : NULL);
-    if (!n) {
+    if (!n || getenv("H2_NO_SHADER_BUILD")) {       /* the content downloader draws none of them */
         free(keys);
         return;
     }

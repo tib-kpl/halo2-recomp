@@ -79,6 +79,7 @@ set(GAME_SOURCES
     src/h2_mouse.c
     src/h2_gyro.c
     src/h2_keys.c
+    src/h2_padmap.c
     src/h2_interp.c
     src/h2_taps.c
     src/h2_pace.c

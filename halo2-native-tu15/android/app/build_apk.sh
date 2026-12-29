@@ -10,6 +10,10 @@ APP=$(cd "$(dirname "$0")" && pwd)
 LIB=${LIBMAIN:-/root/h2a/build/libmain.so}
 O=/root/h2a/apk
 NDKBIN=/opt/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin
+if [ "$H2_NO_PUBLIC_SERVERS" != 1 ] && grep -qa "h2: built without the public servers" $LIB; then
+    echo "$LIB has no public server list (private/h2_public_servers_private.h was missing when it was built)."
+    echo "H2_NO_PUBLIC_SERVERS=1 packages it all the same."; exit 1
+fi
 rm -rf $O/halo2.apk $O/stage $O/classes $O/gen; mkdir -p $O/stage/lib/arm64-v8a $O/classes $O/gen
 
 $BT/aapt2 compile --dir $APP/res -o $O/res.zip
@@ -23,6 +27,8 @@ $BT/d8 --release --min-api 30 --lib $JAR --output $O/stage $(find $O/classes -na
 $NDKBIN/llvm-strip --strip-debug -o $O/stage/lib/arm64-v8a/libmain.so $LIB
 # the first-run setup's importers (SetupActivity, app_setup.c), built beside libmain.so
 $NDKBIN/llvm-strip --strip-debug -o $O/stage/lib/arm64-v8a/libh2setup.so $(dirname $LIB)/libh2setup.so
+# Content Download (DownloadActivity)
+$NDKBIN/llvm-strip --strip-debug -o $O/stage/lib/arm64-v8a/libdownloader.so $(dirname $LIB)/libdownloader.so
 
 python3 - "$O" "$APP/build_apk.sh" <<'PY'
 import sys, zipfile, shutil, os
@@ -32,6 +38,7 @@ with zipfile.ZipFile(f"{o}/unsigned.apk", "a", zipfile.ZIP_DEFLATED) as z:
     z.write(f"{o}/stage/classes.dex", "classes.dex")
     z.write(f"{o}/stage/lib/arm64-v8a/libmain.so", "lib/arm64-v8a/libmain.so")
     z.write(f"{o}/stage/lib/arm64-v8a/libh2setup.so", "lib/arm64-v8a/libh2setup.so")
+    z.write(f"{o}/stage/lib/arm64-v8a/libdownloader.so", "lib/arm64-v8a/libdownloader.so")
     # the starter list of combiner shaders the app builds at launch (copied beside the game files, app_android.c)
     # Android's own list (android/shader_keys_android.bin, recorded on Android: its keys carry the reversed depth
     # and the no-geometry-shader lighting bits, which the Windows list's do not), else the Windows one

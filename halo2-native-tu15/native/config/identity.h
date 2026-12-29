@@ -28,6 +28,8 @@ void id_recover(void);
 void id_save(void);
 /* Save and Recover are locked until steps 1-3 are verified. */
 int  id_verified(void);
+/* Verified, with something id_save has not written yet: the window's own SAVE must not drop it. */
+int  id_unsaved(void);
 
 enum { ID_T_EEPROM, ID_T_EEPROM_STATUS, ID_T_BIOS_STATUS, ID_T_KEY_STATUS, ID_T_DRIVE, ID_T_DRIVE_STATUS, ID_T_STATUS };
 const char *id_text(int which);

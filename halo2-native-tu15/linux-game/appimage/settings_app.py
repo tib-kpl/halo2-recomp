@@ -31,21 +31,26 @@ LIT, LIT_EDGE, WHITE, TEXT = '#144a8c', '#82ceff', '#f2f6fb', '#d2e0f0'
 DIM, CYAN, YELLOW, ORANGE = '#7896ba', '#82ceff', '#ecd660', '#f7941d'
 LISTEN, OFF_TEXT, FINE, BOX, ROW = '#462806', '#5c7494', '#bed6f0', '#051428', '#082044'
 GOOD, BAD = '#7cdc8c', '#ff8c78'
-BASE_W, BASE_H = 1140, 880
+BASE_W, BASE_H = 1260, 880
 
-TABS = ['DISPLAY', 'GRAPHICS', 'GAMEPLAY', 'NETWORK', 'AUDIO', 'XBOX LIVE', 'CONTROLS', 'EXTRAS']
-DISPLAY, GRAPHICS, GAMEPLAY, NETWORK, AUDIO, LIVE, CONTROLS, EXTRAS = range(8)
+TABS = ['DISPLAY', 'GRAPHICS', 'GAMEPLAY', 'NETWORK', 'AUDIO', 'CONTROLLER', 'XBOX LIVE', 'CONTROLS', 'EXTRAS']
+DISPLAY, GRAPHICS, GAMEPLAY, NETWORK, AUDIO, PAD, LIVE, CONTROLS, EXTRAS = range(9)
 PAGES = {   # config.c's PAGE_TITLE, PAGE_ABOUT
     DISPLAY: ('Display', 'How the game fills your screen.'),
     GRAPHICS: ('Graphics', 'Picture quality and smoothness.'),
     GAMEPLAY: ('Gameplay', 'The view, the HUD and the language.'),
     NETWORK: ('Network', 'Playing with others over System Link.'),
     AUDIO: ('Audio', "Volume, speakers and the room's echo."),
+    PAD: ('Controller', 'Which button does what while you play.'),
 }
 LANG = ['en', 'ja', 'de', 'fr', 'es', 'it', 'ko', 'zh']                 # src/h2_lang.h's order
 LANG_NAMES = ['English', '\u65e5\u672c\u8a9e', 'Deutsch', 'Fran\u00e7ais', 'Espa\u00f1ol', 'Italiano',
               '\ud55c\uad6d\uc5b4', '\u7e41\u9ad4\u4e2d\u6587']
 ONOFF = [(0, 'Off'), (1, 'On')]
+PAD_BUTTONS = list(enumerate(['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'Left stick click',
+                              'Right stick click', 'D-pad up', 'D-pad down', 'D-pad left', 'D-pad right', 'BACK', 'START']))
+PAD_HELP = ("The button that does this while you play. Changing one here replaces the profile's Button Layout. On"
+            " PlayStation, A is Cross, B Circle, X Square and Y Triangle.")
 WIDE_HELP = 'Widens the 3D view; the HUD and menus keep their shape. Online with Xbox consoles it shows at most 16:9, as an Xbox does.'
 AA_HELP = 'SMAA smooths jagged edges at little cost.'
 VOLUME = [(v, '%d%%' % v) for v in range(0, 101, 10)]
@@ -122,6 +127,21 @@ ROWS = {
          'Brings a quiet or a loud voice to the same level by itself.', 0),
         ('mic_noise', 'Noise reduction', [(0, 'Off'), (1, 'Low'), (2, 'Medium'), (3, 'High')], 2,
          'Keeps fans, hum and other background noise out while you are not speaking. High needs a louder voice.', 0)],
+    PAD: [
+        ('pad_jump', 'Jump', PAD_BUTTONS, 0, PAD_HELP, 0),
+        ('pad_melee', 'Melee attack', PAD_BUTTONS, 1, PAD_HELP, 0),
+        ('pad_action', 'Reload / action', PAD_BUTTONS, 2, PAD_HELP, 0),
+        ('pad_switch', 'Switch weapon', PAD_BUTTONS, 3, PAD_HELP, 0),
+        ('pad_grenade_type', 'Switch grenade', PAD_BUTTONS, 4, PAD_HELP, 0),
+        ('pad_light', 'Flashlight', PAD_BUTTONS, 5, PAD_HELP, 0),
+        ('pad_fire', 'Fire weapon', PAD_BUTTONS, 7, PAD_HELP, 0),
+        ('pad_grenade', 'Grenade / left weapon', PAD_BUTTONS, 6, PAD_HELP, 0),
+        ('pad_crouch', 'Crouch', PAD_BUTTONS, 8, PAD_HELP, 0),
+        ('pad_zoom', 'Zoom', PAD_BUTTONS, 9, PAD_HELP, 0),
+        ('pad_score', 'Multiplayer score', PAD_BUTTONS, 14, PAD_HELP, 0),
+        ('pad_pause', 'Pause', PAD_BUTTONS, 15, PAD_HELP, 0),
+        ('pad_sticks', 'Thumbsticks', [(0, 'As in the profile'), (1, 'Left moves, right looks'), (2, 'Right moves, left looks')], 0,
+         "As in the profile follows Halo 2's own Thumbsticks setting. The other two set it here instead, for every controller.", 0)],
     CONTROLS: [
         ('mouse_aim', 'Mouse aim', ONOFF, 1, '', 0),
         ('mouse_sens', 'Mouse sensitivity', [(v, '%d%%' % v) for v in (25, 50, 75, 100, 125, 150, 200, 250, 300, 400,
@@ -324,6 +344,9 @@ class KeyMap:
         if slot < len(keys):
             del keys[slot]
 
+    def clear_all(self):
+        self.keys = [[] for _ in CONTROL]
+
     def bind(self, action, slot, name):
         """Binds the key; returns the action it was taken from, or None."""
         target, taken = ACTIONS[action][4], None
@@ -499,7 +522,9 @@ ICONS = {   # halo_ui.c's icon_shape on its 16 x 16 grid: l lines, o ellipses, a
             ('a', 6, 2, 15, 14, -60, 120)],
     LIVE: [('o', 1, 1, 15, 15), ('o', 5, 1, 11, 15), ('l', 1, 8, 15, 8), ('a', 2, -2, 14, 6.5, 200, 140),
            ('a', 2, 9.5, 14, 18, 20, 140)],
-    CONTROLS: [('l', 4, 4, 12, 4, 14.5, 9, 15, 12.5, 13, 13.5, 10.5, 10.5, 5.5, 10.5, 3, 13.5, 1, 12.5, 1.5, 9, 4, 4),
+    CONTROLS: [('r', 1, 4, 15, 12.5), ('l', 3.5, 6.5, 4, 6.5), ('l', 6.5, 6.5, 7, 6.5), ('l', 9.5, 6.5, 10, 6.5),
+               ('l', 12.3, 6.5, 12.8, 6.5), ('l', 4.5, 10, 11.5, 10)],
+    PAD: [('l', 4, 4, 12, 4, 14.5, 9, 15, 12.5, 13, 13.5, 10.5, 10.5, 5.5, 10.5, 3, 13.5, 1, 12.5, 1.5, 9, 4, 4),
                ('l', 3.5, 7.5, 6.5, 7.5), ('l', 5, 6, 5, 9), ('o', 10.3, 5.8, 11.7, 7.2),
                ('o', 11.8, 7.3, 13.2, 8.7)],
     EXTRAS: [('o', 1, 1, 15, 15), ('o', 6.5, 6.5, 9.5, 9.5), ('a', 3.5, 3.5, 12.5, 12.5, 60, 110)],
@@ -571,10 +596,10 @@ class App:
         return self.canvas.create_text(self.p(x), self.p(y), text=s, font=f, fill=fill, anchor=anchor,
                                        width=self.p(width) if wrap else 0)
 
-    def wrapped(self, x, y, w, h, s, size=13, fill=FINE):
+    def wrapped(self, x, y, w, h, s, size=13, fill=FINE, bold=False):
         """Wrapped text from its top left corner, in a smaller size when it does not fit the height."""
         while True:
-            item = self.text(x, y, s, size, fill, anchor='nw', width=w, wrap=True)
+            item = self.text(x, y, s, size, fill, bold, anchor='nw', width=w, wrap=True)
             box = self.canvas.bbox(item)
             if size <= 9 or not box or box[3] - box[1] <= self.p(h):
                 return (box[3] / self.scale) if box else y
@@ -671,7 +696,7 @@ class App:
             self.icon(i, x0 + 19, 117, 17, 1.5, WHITE if on else DIM)
             self.text(x0 + 34, 117, self.t(name), 13, WHITE if on else TEXT, True, width=x1 - x0 - 40)
             self.hit(x0, 96, x1, 138, key, lambda i=i: self.set_page(i))
-        if self.page <= AUDIO:
+        if self.page <= PAD:
             self.draw_rows()
         elif self.page == LIVE:
             self.draw_live()
@@ -760,6 +785,10 @@ class App:
                 have = lang in S.voice_packs(self.dest)
                 if lang or not have:            # English is the game's own: the row's plain help
                     text = VOICES_HAVE if have else VOICES_NONE
+            shared = [r[1] for r in rows if rows[i][0].startswith('pad_') and rows[i][0] != 'pad_sticks' and r is not rows[i]
+                      and r[0] != 'pad_sticks' and self.settings.values[r[0]] == self.settings.values[rows[i][0]]]
+            if shared:                          # a button with two actions says so
+                text = self.t('This button also does: %s.') % self.t(shared[0])
         else:
             title, text, later = *PAGES[self.page], 0
         self.text(68, help_top + 26, self.t(title), 17, CYAN, True, width=496)
@@ -774,6 +803,14 @@ class App:
         for width, colour in ((14, '#0c2850'), (8, '#1a4e8c'), (3, CYAN)):
             self.icon(self.page, cx, cy, size, width, colour)
         self.text(cx, H - 124, self.t(PAGES[self.page][0]).upper(), 24, WHITE, True, 'center', W - 700)
+
+        if self.page == NETWORK and self.settings.values['syslink_consoles']:
+            # no Recomp server answers a game with the consoles' key (halo_ui.c ui_warn_box)
+            x0, y0, x1, y1 = 624, 168, W - 60, 328
+            self.chamfer(x0, y0, x1, y1, 12, '#482404', ORANGE, 2)
+            self.text(x0 + 18, y0 + 22, self.t('PUBLIC SERVER HIDDEN'), 17, ORANGE, True, width=x1 - x0 - 36)
+            self.wrapped(x0 + 18, y0 + 40, x1 - x0 - 36, y1 - y0 - 48, self.t(
+                'System Link is set to Xbox and xemu, so USA West Slayer and other Recomp servers do not show up. For public server play, change it to Recomp players and restart the game.'), 15, WHITE, True)
 
     def job_panel(self, box, title, text, kind, label, action):
         x0, y0, x1, y1 = box
@@ -1110,8 +1147,10 @@ class App:
     def draw_footer(self):
         W, H = self.w, self.h
         bx, by = W - 32, H - 60
-        for label, width, action in (('CANCEL', 110, self.close), ('SAVE', 110, self.save_and_close),
-                                     ('RESET DEFAULTS', 170, self.reset)):
+        buttons = [('CANCEL', 110, self.close), ('SAVE', 110, self.save_and_close), ('RESET DEFAULTS', 170, self.reset)]
+        if self.page == CONTROLS:       # no key on any action, to set each one: asks once more
+            buttons.append((self.t('Press again to clear' if self.clear_armed else 'Clear All').upper(), 210, self.clear_keys))
+        for label, width, action in buttons:
             self.button(bx - width, by, bx, by + 40, label, action, label == 'SAVE')
             bx -= width + 10
         room = bx - 46
@@ -1144,12 +1183,13 @@ class App:
 
     def set_page(self, page):
         self.page, self.help_row, self.sel, self.listen, self.status = page, -1, None, False, ''
+        self.clear_armed = False
         if page == NETWORK:
             self.fw = None
 
     def step(self, row, d):
         self.settings.values[row[0]] = row[2][(self.choice(row) + d) % len(row[2])][0]
-        self.help_row = ROWS[self.page].index(row) if self.page <= AUDIO else -1
+        self.help_row = ROWS[self.page].index(row) if self.page <= PAD else -1
 
     def pick_slot(self, action, slot):
         self.sel, self.listen, self.status = (action, slot), True, ''
@@ -1166,6 +1206,17 @@ class App:
             self.status = self.t('%s moved here from %s.') % (shown, self.t(ACTIONS[taken][1]))
         else:
             self.status = self.t('%s is now %s.') % (shown, self.t(ACTIONS[action][1]))
+
+    clear_armed = False
+
+    def clear_keys(self):
+        self.sel = None
+        if self.clear_armed:
+            self.keymap.clear_all()
+            self.status = 'Every key is cleared. The arrows, Enter, Space and Backspace still work the menus.'
+        else:
+            self.status = 'Press Clear All again to take every key off every action.'
+        self.clear_armed = not self.clear_armed
 
     def reset(self):
         """This page's defaults, as config.exe's: the keys on Controls, else every setting."""
@@ -1190,6 +1241,11 @@ class App:
         return True
 
     def save_and_close(self):
+        if self.identity and self.identity.unsaved():   # this SAVE closes the window: keep the identity too
+            result = self.identity.save()
+            self.live_said(result)
+            if not result:
+                return
         if self.save():
             if self.job:
                 self.status = self.t('Saved.')
@@ -1395,7 +1451,7 @@ class App:
     def set_hover(self, key):
         if key != self.hover:
             self.hover = key
-            if key and key[0] in 'r<>' and self.page <= AUDIO:
+            if key and key[0] in 'r<>' and self.page <= PAD:
                 self.help_row = key[1]
             self.draw()
 
@@ -1419,6 +1475,8 @@ class App:
             elif h and e.num == 1:
                 if h[4][0] != 'k':
                     self.sel = None
+                if h[5] != self.clear_keys:
+                    self.clear_armed = False
                 h[5]()
         if not self.closed:
             self.draw()

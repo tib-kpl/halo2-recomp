@@ -74,7 +74,8 @@ static void cmd_status(Sb *o)
         char nm[20], now_as[20];
         srv_name_get("name", nm, sizeof nm);
         wide_to_ascii(0x51DB4Cu, 16, now_as, sizeof now_as);
-        sb_f(o, "server name: %s%s%s%s\n", nm[0] ? nm : "(none)", now_as[0] && _stricmp(now_as, nm) ? " (playing as " : "",
+        if (s_host_bot_named && now_as[0]) sb_f(o, "server name: %s (its own bot plays as %s)\n", nm[0] ? nm : "(none)", now_as);
+        else sb_f(o, "server name: %s%s%s%s\n", nm[0] ? nm : "(none)", now_as[0] && _stricmp(now_as, nm) ? " (playing as " : "",
              now_as[0] && _stricmp(now_as, nm) ? now_as : "", now_as[0] && _stricmp(now_as, nm) ? " until the next start)" : "");
     }
     EnterCriticalSection(&s_list_cs);
@@ -269,7 +270,7 @@ static void cmd_run(char *line, Sb *o)
                     srv_name_get(key, nm, sizeof nm);
                     sb_f(o, "  %d  bot%d          %-16s  bot %d's name (next start; \"-\" = its own)\n", 6 + b, b, nm[0] ? nm : "(its own)", b);
                 }
-                sb_s(o, "     (bot 4 is the server's own player: it plays under the server's name)\n");
+                sb_s(o, "     (bot 4 is the server's own player: it has one of the bots' built-in names)\n");
                 sb_f(o, " 10  bot_limit     %-10d  bots never fill the lobby past this many players: they leave to make room (2-16)\n", s_bot_limit);
                 sb_f(o, " 11  shuffle       %-10s  the playlist in a random order, every entry once before a new order (on or off)\n", s_shuffle ? "on" : "off");
                 sb_f(o, " 12  vote          %-10d  after a match the players vote between three maps for this many seconds (5-60, 0: off)\n", s_vote_secs);

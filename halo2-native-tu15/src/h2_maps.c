@@ -5,8 +5,8 @@
  *     where they come from: the in-game content download (Insignia) or their own disc.
  *   - community maps, whose authors agreed to them being passed on: the server's owner puts the package in
  *     <server>\community_maps\<any name>\ with a community.ini that names the author and says how they agreed. The
- *     server installs it for itself and offers it to the players in its lobby, who are asked before anything is
- *     fetched. Both ends refuse a map that is Microsoft's, by its geometry (h2_mapcheck.h), whatever it is called.
+ *     server installs it and tells its lobby which one is next. A game that lacks it fetches it by itself, and the
+ *     server waits (h2_server.c, map_download_wait). A player who leaves the lobby keeps the download. Both ends refuse a map that is Microsoft's, by its geometry (h2_mapcheck.h), whatever it is called.
  *
  * A package is an ordinary content folder: ContentMeta.xbx, the map list entry (patch_v3.lvl, patch.lvl),
  * ContentImage.xbx and its .map files. Its id (ContentMeta +0x28) must be 00C00000..00CFFFFF, so it can't take the
@@ -22,6 +22,7 @@
  *   I  player -> server: token, package id: installed (the server stops skipping its maps)
  *   V  server -> players, twice a second in a map vote: token, the server's MAC, vote id, seconds left, n, votes for each of
  *      3, this player's vote (255: none), the winner (254: still running, 255: none), type\0map\0file name\0 of each
+ *   A  server -> players: same layout as N, selected community map only (not a vote candidate)
  *   N  server -> players: token, the server's MAC, the name of the lobby's map (48) and its file name (48), when some of them don't have it
  *   W  player -> server: token, vote id, the player's MAC, choice
  * A game takes the list only of the server whose lobby it is in (the MAC is one of the lobby's members): every server on
@@ -48,6 +49,9 @@
 typedef struct { uint32_t ip; uint16_t port; } NvlinkAddr;       /* nvnet_link.h */
 void nvlink_set_map_handler(void (*cb)(const uint8_t *msg, int n, const NvlinkAddr *from, int from_server));
 int  nvlink_players(NvlinkAddr *out, int max);
+/* Every machine heard, not only as many as a lobby holds: the public server had 38 on its port with 15 playing, so the first
+ * 16 were partly idle menus and players missed the vote and the map messages (2026-12-28). */
+#define HEARD_MAX 128
 int  nvlink_map_send(const NvlinkAddr *to, const void *msg, int n);
 void nvlink_own_mac(uint8_t mac[6]);
 int  h2_server_on(void);
@@ -57,9 +61,10 @@ extern volatile LONG g_h2_screen_id;      /* h2_diag.c: the menu screen opened l
 #define PIECE 1200u
 #define ASK_MAX 32                      /* pieces asked for in one datagram */
 #define RATE (2500u * 1024u)
+#define RATE_MATCH (512u * 1024u)       /* while a match runs: it needs the line too */
 #define BURST (RATE / 8)
 #define FILES_MAX 12
-#define PKG_MAX 16
+#define PKG_MAX 64
 #define PKG_BYTES_MAX (400u << 20)
 #define ID_FIRST 0x00C00000u
 #define ID_LAST 0x00CFFFFFu
@@ -139,6 +144,19 @@ static void note(const char *text)
     snprintf(s_note, sizeof s_note, "%s", text);
     LeaveCriticalSection(&s_cs);
     InterlockedIncrement(&s_note_seq);
+}
+void h2_maps_link_list(void)
+{
+    const char *on = getenv("RECOMP_XBOX_TITLE_LAN_KEY"), *k = getenv("RECOMP_XBOX_TITLE_KEYS"), *l = getenv("RECOMP_XBOX_LAN_KEY");
+    if (!s_ready || h2_server_on()) return;
+    if (!((on && on[0] == '1' && k && GetFileAttributesA(k) != INVALID_FILE_ATTRIBUTES) ||
+          (l && GetFileAttributesA(l) != INVALID_FILE_ATTRIBUTES))) return;
+#if defined(H2_LINUX_GAME) || defined(__linux__)
+    note(T("Public server hidden: System Link is set to Xbox and xemu (Halo 2 Settings, NETWORK)."));
+#else
+    note(T("Public server hidden: System Link is set to Xbox and xemu (F1, NETWORK)."));
+#endif
+    fprintf(stderr, "[MAPS] the public server is hidden: System Link is set to Xbox and xemu\n");
 }
 /* a save that could not be written (kernel_saveguard.c): the same line at the top tells the player, as the game does not */
 extern void (*xbox_save_failed_hook)(int restored);
@@ -274,7 +292,32 @@ static uint32_t s_list_id;
 static char s_pairs[2400];
 static int s_pairs_n;
 
-static volatile LONG s_got;            /* a bit for each package a player has just installed */
+/* Each package has its own flag. Leave acknowledgements pending when the caller's buffer fills. */
+static volatile LONG s_got[PKG_MAX], s_activity[PKG_MAX];
+
+static int has_leaf(const char *names, const char *leaf)
+{
+    char copy[160], *w, *ctx = NULL;
+    if (!leaf[0]) return 0;
+    snprintf(copy, sizeof copy, "%s", names);
+    for (w = strtok_s(copy, " ", &ctx); w; w = strtok_s(NULL, " ", &ctx))
+        if (!_stricmp(w, leaf)) return 1;
+    return 0;
+}
+
+/* -1: no community offer, 0: idle, 1: recently served data. */
+int h2_maps_activity(const char *leaf, uint32_t now)
+{
+    int i, found = -1;
+    for (i = 0; i < s_npkg; i++) {
+        DWORD at;
+        if (!has_leaf(s_pkg[i].leafs, leaf)) continue;
+        found = 0;
+        at = (DWORD)InterlockedCompareExchange(&s_activity[i], 0, 0);
+        if (at && (LONG)(now - at) < 35000 && (LONG)(now - at) >= -1000) return 1;
+    }
+    return found;
+}
 static int random_bytes(uint8_t *p, int n);
 static uint32_t token_for(const NvlinkAddr *a)
 {
@@ -378,8 +421,8 @@ static void srv_scan(void)
         "[map]\r\ntitle=My Map\r\nauthor=The map's author\r\n"
         "permission=how the author agreed, e.g. their post of 2026-12-20 allows sharing\r\n\r\n"
         "Only maps whose author agreed. Microsoft's own maps are refused, whatever they are called: players get those\r\n"
-        "from Insignia or from their discs. The package's id must be 00C00000 to 00CFFFFF. Players who lack a map are\r\n"
-        "asked before it is downloaded. This folder is read when the server starts.\r\n";
+        "from Insignia or from their discs. The package's id must be 00C00000 to 00CFFFFF. Players missing a selected map\r\n"
+        "download its community package automatically. This folder is read when the server starts.\r\n";
     char dir[MAX_PATH], pat[MAX_PATH], root[MAX_PATH];
     WIN32_FIND_DATAA fd;
     HANDLE h;
@@ -403,12 +446,13 @@ static void srv_scan(void)
 int h2_maps_offered(void) { return s_npkg; }
 int h2_maps_installed(char *leafs, size_t n)
 {
-    LONG g = InterlockedExchange(&s_got, 0);
     int i;
     size_t o = 0;
+    if (!n) return 0;
     leafs[0] = 0;
     for (i = 0; i < s_npkg; i++)
-        if ((g >> i & 1) && o + strlen(s_pkg[i].leafs) + 3 < n) o += (size_t)snprintf(leafs + o, n - o, " %s ", s_pkg[i].leafs);
+        if (o + strlen(s_pkg[i].leafs) + 3 <= n && InterlockedExchange(&s_got[i], 0))
+            o += (size_t)snprintf(leafs + o, n - o, " %s ", s_pkg[i].leafs);
     return o != 0;
 }
 int h2_maps_describe(int i, char *title, size_t tn, char *author, size_t an, char *maps, size_t mn, unsigned *mb, unsigned *sent)
@@ -435,9 +479,9 @@ static void srv_list(void)
 {
     static uint8_t part[LIST_PARTS][1300];
     int len[LIST_PARTS], n = 0, i, k, np;
-    NvlinkAddr to[16];
+    NvlinkAddr to[HEARD_MAX];
     uint32_t id = s_list_id;
-    if ((np = nvlink_players(to, 16)) <= 0) return;
+    if ((np = nvlink_players(to, HEARD_MAX)) <= 0) return;
     EnterCriticalSection(&s_cs);
     for (i = 0; i < s_pairs_n && n < 3; n++) {      /* the playlist's maps, whole pairs in each part */
         uint8_t *b = part[n];
@@ -493,7 +537,7 @@ static void srv_asked(const uint8_t *m, int n, const NvlinkAddr *from)
     file = m[10]; cnt = m[11];
     if (!p || cnt > ASK_MAX || n < 12 + 4 * cnt || (file != MANIFEST && file >= p->nfiles)) return;
     if (now - last > 1000) budget = BURST;
-    else { uint64_t b = budget + (uint64_t)RATE * (now - last) / 1000; budget = b > BURST ? BURST : (uint32_t)b; }
+    else { uint64_t b = budget + (uint64_t)(g_h2_screen_id == 14 ? RATE : RATE_MATCH) * (now - last) / 1000; budget = b > BURST ? BURST : (uint32_t)b; }
     last = now;
     d[0] = 'D'; d[1] = 1;
     wr32(d + 2, p->id); d[6] = (uint8_t)file; d[7] = 0;
@@ -519,6 +563,7 @@ static void srv_asked(const uint8_t *m, int n, const NvlinkAddr *from)
             if (file == p->nfiles - 1 && o + l == size) InterlockedIncrement(&p->sent);
         }
         nvlink_map_send(from, d, 12 + (int)l);
+        InterlockedExchange(&s_activity[p - s_pkg], (LONG)(now ? now : 1));
     }
 }
 
@@ -527,7 +572,9 @@ typedef struct { uint32_t id, bytes, manifest_n; uint8_t sha[32]; int nfiles; ch
 typedef struct {
     NvlinkAddr from;
     uint8_t mac[6];
-    uint32_t token, list, parts;        /* parts: a bit for each seen */
+    uint32_t token, list;
+    uint8_t seen[LIST_PARTS];
+    unsigned received;
     int n;
     DWORD at;
     char pairs[2400];
@@ -546,11 +593,7 @@ static int in_party(const uint8_t *mac)
 }
 static uint32_t s_seen[32];             /* lists the disc question was thought about for */
 static int s_seen_n;
-static uint32_t s_refused[64];          /* packages answered for, until the next start */
-static int s_refused_n;
 static int s_kind;                      /* the open question */
-static Offer s_get[PKG_MAX];
-static int s_get_n;
 static char s_lack[400];
 static char s_need[48];                 /* the lobby's map, which this game lacks: the disc question is about it */
 static char s_told_leaf[48];
@@ -559,6 +602,12 @@ static DWORD s_told_at;
 static NvlinkAddr s_from;
 static uint32_t s_token;
 static volatile LONG s_loading, s_refresh;
+static char s_auto_leaf[48]; /* fixed while the worker is running */
+static int s_attempts;
+static DWORD s_retry_at;
+static uint32_t s_attempt_id;
+static NvlinkAddr s_attempt_host;
+static uint8_t s_attempt_sha[32];
 static uint32_t s_tell[PKG_MAX];        /* installed: the server is told once the game knows them */
 static volatile LONG s_tell_n;
 
@@ -578,15 +627,15 @@ static void cl_list(const uint8_t *m, int n, const NvlinkAddr *from)
     if (!cnt || cnt > LIST_PARTS || i >= cnt) return;
     EnterCriticalSection(&s_cs);
     if (!in_party(m + 12)) { LeaveCriticalSection(&s_cs); return; }
-    if (s_in.list != list || s_in.n != (int)cnt || s_in.from.ip != from->ip || s_in.from.port != from->port) {
+    if (s_in.list != list || s_in.token != rd32(m + 2) || memcmp(s_in.mac, m + 12, 6) ||
+        s_in.n != (int)cnt || s_in.from.ip != from->ip || s_in.from.port != from->port) {
         memset(&s_in, 0, sizeof s_in);
         s_in.list = list; s_in.n = (int)cnt; s_in.from = *from;
         memcpy(s_in.mac, m + 12, 6);
     }
     s_in.token = rd32(m + 2);
     s_in.at = GetTickCount();
-    if (!(s_in.parts >> i & 1)) {
-        s_in.parts |= 1u << i;
+    if (!s_in.seen[i]) {
         if (m[18] == 'm') {
             int l = n - 19;
             if (l > 0 && m[n - 1] == 0 && s_in.pairs_n + l <= (int)sizeof s_in.pairs) {
@@ -607,8 +656,9 @@ static void cl_list(const uint8_t *m, int n, const NvlinkAddr *from)
             if (o->id >= ID_FIRST && o->id <= ID_LAST && o->bytes <= PKG_BYTES_MAX && o->nfiles && o->nfiles <= FILES_MAX &&
                 o->manifest_n && o->manifest_n <= FILES_MAX * 140 && o->title[0]) s_in.no++;
         }
+        s_in.seen[i] = 1; s_in.received++;
     }
-    if (s_in.parts == (1u << cnt) - 1) s_srv = s_in;
+    if (s_in.received == cnt) s_srv = s_in;
     LeaveCriticalSection(&s_cs);
 }
 static void cl_data(const uint8_t *m, int n)
@@ -672,9 +722,9 @@ static int poll_tally(void)
 }
 static void vote_out(int secs, int winner)
 {
-    NvlinkAddr to[16];
+    NvlinkAddr to[HEARD_MAX];
     uint8_t b[23 + H2_VOTE_MAX * 150];
-    int np = nvlink_players(to, 16), i, k, o = 23;
+    int np = nvlink_players(to, HEARD_MAX), i, k, o = 23;
     if (!s_ready || np <= 0) return;
     EnterCriticalSection(&s_cs);
     poll_tally();
@@ -791,16 +841,37 @@ static void cl_vote(const uint8_t *m, int n, const NvlinkAddr *from)
 }
 void h2_maps_need(const char *map, const char *leaf)
 {
-    NvlinkAddr to[16];
+    NvlinkAddr to[HEARD_MAX];
     uint8_t b[108];
-    int np = nvlink_players(to, 16), k;
+    int np = nvlink_players(to, HEARD_MAX), k;
     if (!s_ready) return;
     memset(b, 0, sizeof b);
-    b[0] = 'N'; b[1] = 1;
+    b[0] = h2_maps_activity(leaf, GetTickCount()) >= 0 ? 'A' : 'N'; b[1] = 1;
     nvlink_own_mac(b + 6);
     snprintf((char *)b + 12, 48, "%s", map);
     snprintf((char *)b + 60, 48, "%s", leaf);
     for (k = 0; k < np; k++) { wr32(b + 2, token_for(&to[k])); nvlink_map_send(&to[k], b, 108); }
+}
+/* Only start a silent job for a fresh selection from the same lobby and inventory. */
+static struct {
+    char leaf[48];
+    NvlinkAddr from;
+    uint8_t mac[6];
+    uint32_t token;
+    DWORD at;
+} s_target;
+static void cl_target(const uint8_t *m, int n, const NvlinkAddr *from)
+{
+    if (n != 108 || m[107] || !m[60]) return;
+    EnterCriticalSection(&s_cs);
+    if (in_party(m + 6)) {
+        s_target.from = *from;
+        memcpy(s_target.mac, m + 6, 6);
+        s_target.token = rd32(m + 2);
+        snprintf(s_target.leaf, sizeof s_target.leaf, "%s", (const char *)m + 60);
+        s_target.at = GetTickCount();
+    }
+    LeaveCriticalSection(&s_cs);
 }
 static void cl_need(const uint8_t *m, int n)
 {
@@ -843,10 +914,11 @@ static void heard(const uint8_t *m, int n, const NvlinkAddr *from, int from_serv
     if (m[0] == 'G' && srv) srv_asked(m, n, from);
     else if (m[0] == 'I' && srv && n >= 10 && rd32(m + 2) == token_for(from)) {
         int i;
-        for (i = 0; i < s_npkg; i++) if (s_pkg[i].id == rd32(m + 6)) InterlockedOr(&s_got, 1L << i);
+        for (i = 0; i < s_npkg; i++) if (s_pkg[i].id == rd32(m + 6)) InterlockedExchange(&s_got[i], 1);
     }
     else if (m[0] == 'W' && srv) srv_voted(m, n, from);
     else if (m[0] == 'V' && !srv && from_server) cl_vote(m, n, from);
+    else if (m[0] == 'A' && !srv && from_server) cl_target(m, n, from);
     else if (m[0] == 'N' && !srv && from_server) cl_need(m, n);
     else if (m[0] == 'L' && !srv && from_server) cl_list(m, n, from);
     else if (m[0] == 'D' && !srv && from_server && from->ip == s_from.ip && from->port == s_from.port) cl_data(m, n);
@@ -930,7 +1002,7 @@ static void drop_folder(const char *dir)
     RemoveDirectoryA(dir);
 }
 /* a package fetched, checked and moved into the content folder. NULL: done; else what went wrong (English) */
-static const char *cl_package(const Offer *o)
+static const char *cl_package(const Offer *o, int *retry)
 {
     static const char NOT_VALID[] = "The server's package is not valid.", NOT_SAME[] = "What arrived was not what the server offered.",
                       NOT_SAVED[] = "It could not be saved (is the disk full?).";
@@ -940,7 +1012,9 @@ static const char *cl_package(const Offer *o)
     uint32_t done = 0, total = 0;
     const char *bad = NULL;
     int i, maps = 0, meta = 0, nf = 0;
-    if (!(b = cl_fetch(o->id, MANIFEST, o->manifest_n, 0, 0, o->title))) return "The server did not answer.";
+    content_dir(o->id, cdir, sizeof cdir);          /* nobody was asked: a package that is there already is never replaced */
+    if (GetFileAttributesA(cdir) != INVALID_FILE_ATTRIBUTES) return NOT_VALID;
+    if (!(b = cl_fetch(o->id, MANIFEST, o->manifest_n, 0, 0, o->title))) { *retry = 1; return "The server did not answer."; }
     sha_of(b, o->manifest_n, h);
     if (memcmp(h, o->sha, 32) || !(man = (char *)malloc(o->manifest_n + 1))) { free(b); return NOT_SAME; }
     memcpy(man, b, o->manifest_n); man[o->manifest_n] = 0;
@@ -955,13 +1029,20 @@ static const char *cl_package(const Offer *o)
     }
     free(man);
     if (meta != 1 || !maps) return NOT_VALID;
+    {                                               /* it holds the map the server chose */
+        char wanted[56];
+        int found = 0;
+        snprintf(wanted, sizeof wanted, "%s.map", s_auto_leaf);
+        for (i = 0; i < nf; i++) if (!_stricmp(wanted, f[i].name)) found++;
+        if (found != 1 || nf != o->nfiles || total != o->bytes) return NOT_VALID;
+    }
     halo2_install_root(root, sizeof root);
     snprintf(path, sizeof path, "maps_download.%08x", (unsigned)o->id);
     h2_data_path(root, path, tmp, sizeof tmp);
     drop_folder(tmp);
     make_dirs(tmp);
     for (i = 0; i < nf && !bad; i++) {
-        if (!(b = cl_fetch(o->id, i, f[i].size, done, total, o->title))) { bad = "The connection to the server was lost."; break; }
+        if (!(b = cl_fetch(o->id, i, f[i].size, done, total, o->title))) { *retry = 1; bad = "The connection to the server was lost."; break; }
         sha_text(b, f[i].size, hx);
         if (strcmp(hx, f[i].sha)) bad = NOT_SAME;
         else if (file_bad(f[i].name, b, f[i].size, o->id, which, sizeof which))
@@ -977,7 +1058,6 @@ static const char *cl_package(const Offer *o)
         content_dir(0, cdir, sizeof cdir);
         make_dirs(cdir);
         content_dir(o->id, cdir, sizeof cdir);
-        drop_folder(cdir);                      /* an older version of it */
         if (!MoveFileA(tmp, cdir)) bad = NOT_SAVED;
     }
     if (bad) drop_folder(tmp);
@@ -990,11 +1070,14 @@ static DWORD WINAPI cl_thread(LPVOID arg)
     int i, ok = 0;
     char t[260];
     for (i = 0; i < q->n; i++) {
-        const char *bad = cl_package(&q->o[i]);
+        int retry = 0;
+        const char *bad = cl_package(&q->o[i], &retry);
         fprintf(stderr, "[MAPS] \"%s\" by %s from the server: %s\n", q->o[i].title, q->o[i].author, bad ? bad : "installed");
         if (bad) snprintf(t, sizeof t, "%s: %s", q->o[i].title, T(bad));
         else { s_tell[ok++] = q->o[i].id; snprintf(t, sizeof t, T("%s is ready to play."), q->o[i].title); }
         note(t);
+        if (!retry) s_attempts = 2;
+        s_retry_at = GetTickCount() + 2000;
         if (i + 1 < q->n) Sleep(3000);
     }
     if (ok) { halo2_content_sign(); InterlockedExchange(&s_tell_n, ok); InterlockedExchange(&s_refresh, 1); }
@@ -1008,17 +1091,7 @@ int h2_maps_ask(char *title, size_t tn, char *msg, size_t mn)
     int k, i;
     if (!s_ready || s_loading) return 0;
     EnterCriticalSection(&s_cs);
-    if ((k = s_kind) == H2_MAPS_ASK_DOWNLOAD) {
-        unsigned mb = 0;
-        char who[400] = "";
-        for (i = 0; i < s_get_n; i++) {
-            size_t l = strlen(who);
-            mb += to_mb(s_get[i].bytes);
-            snprintf(who + l, sizeof who - l, "%s%s (%s)", i ? ", " : "", s_get[i].title, s_get[i].author);
-        }
-        snprintf(title, tn, "%s", T("DOWNLOAD THIS SERVER'S MAPS?"));
-        snprintf(msg, mn, T("Community maps you don't have yet: %s. %u MB, from this server."), who, mb);
-    } else if (k == H2_MAPS_ASK_DISC) {
+    if ((k = s_kind) == H2_MAPS_ASK_DISC) {
         if (s_need[0]) {
             snprintf(title, tn, "%s", T("YOU NEED THIS MAP"));
 #if defined(_WIN32)
@@ -1044,20 +1117,8 @@ int h2_maps_ask(char *title, size_t tn, char *msg, size_t mn)
 }
 void h2_maps_answer(int kind, int yes)
 {
-    int i;
-    Job *q;
+    (void)yes;
     EnterCriticalSection(&s_cs);
-    if (kind == s_kind && kind == H2_MAPS_ASK_DOWNLOAD) {
-        for (i = 0; i < s_get_n && s_refused_n < 64; i++) s_refused[s_refused_n++] = s_get[i].id;
-        if (yes && (q = (Job *)malloc(sizeof *q)) != NULL) {
-            HANDLE t;
-            q->n = s_get_n;
-            memcpy(q->o, s_get, sizeof q->o);
-            InterlockedExchange(&s_loading, 1);
-            if ((t = CreateThread(NULL, 0, cl_thread, q, 0, NULL)) != NULL) CloseHandle(t);
-            else { free(q); InterlockedExchange(&s_loading, 0); }
-        }
-    }
     if (kind == s_kind) { s_kind = 0; s_need[0] = 0; }
     LeaveCriticalSection(&s_cs);
 }
@@ -1100,26 +1161,55 @@ static int in_menus(void)
     return gg && MEM32(gg + 8) == 3;            /* the game's mode: the main menu's map (h2_coop.c) */
 }
 
+static int target_matches(DWORD now)
+{
+    return s_srv.n && s_target.leaf[0] && now - s_target.at < 5000 &&
+           s_target.from.ip == s_srv.from.ip && s_target.from.port == s_srv.from.port &&
+           !memcmp(s_target.mac, s_srv.mac, 6) && s_target.token == s_srv.token;
+}
+
+/* One package per selection. Installation is published before another job can start. */
+static int selected_package(DWORD now)
+{
+    int i;
+    if (!target_matches(now) || have_leaf(s_target.leaf) != 0) return 0;
+    for (i = 0; i < s_srv.no; i++) {
+        const Offer *o = &s_srv.o[i];
+        Job *q;
+        HANDLE t;
+        if (!has_leaf(o->leafs, s_target.leaf)) continue;
+        if (s_attempt_id != o->id || memcmp(s_attempt_sha, o->sha, 32) ||
+            s_attempt_host.ip != s_srv.from.ip || s_attempt_host.port != s_srv.from.port) {
+            s_attempts = 0;
+            s_attempt_id = o->id;
+            s_attempt_host = s_srv.from;
+            memcpy(s_attempt_sha, o->sha, 32);
+        }
+        if (s_attempts >= 2 || (s_attempts && (LONG)(now - s_retry_at) < 0)) return 1;
+        q = (Job *)malloc(sizeof *q);
+        if (!q) return 1;
+        q->n = 1; q->o[0] = *o;
+        s_from = s_srv.from; s_token = s_srv.token;
+        snprintf(s_auto_leaf, sizeof s_auto_leaf, "%s", s_target.leaf);
+        s_attempts++;
+        InterlockedExchange(&s_loading, 1);
+        t = CreateThread(NULL, 0, cl_thread, q, 0, NULL);
+        if (t) CloseHandle(t);
+        else {
+            free(q);
+            s_retry_at = now + 2000;
+            InterlockedExchange(&s_loading, 0);
+        }
+        return 1;
+    }
+    return 0;
+}
+
 /* s_cs held: what this server has and this game has not */
 static void cl_compare(void)
 {
     int i, k, seen = 0;
     size_t ln = 0;
-    s_get_n = 0;
-    for (i = 0; i < s_srv.no; i++) {
-        char l[160], *w, *ctx = NULL;
-        int lack = 0;
-        snprintf(l, sizeof l, "%s", s_srv.o[i].leafs);
-        for (w = strtok_s(l, " ", &ctx); w; w = strtok_s(NULL, " ", &ctx)) lack |= have_leaf(w) == 0;
-        for (k = 0; k < s_refused_n; k++) if (s_refused[k] == s_srv.o[i].id) lack = 0;
-        if (lack) s_get[s_get_n++] = s_srv.o[i];
-    }
-    if (s_get_n) {
-        s_from = s_srv.from; s_token = s_srv.token;
-        s_kind = H2_MAPS_ASK_DOWNLOAD;
-        fprintf(stderr, "[MAPS] this server offers %d community package(s) this game doesn't have\n", s_get_n);
-        return;
-    }
     for (i = 0; i < s_seen_n; i++) seen |= s_seen[i] == s_srv.list;
     if (seen) return;
     if (s_seen_n < 32) s_seen[s_seen_n++] = s_srv.list;
@@ -1130,7 +1220,7 @@ static void cl_compare(void)
         int theirs = 0;
         if (name >= s_srv.pairs + s_srv.pairs_n) break;
         i = (int)(name + strlen(name) + 1 - s_srv.pairs);
-        for (k = 0; k < s_srv.no; k++) theirs |= strstr(s_srv.o[k].leafs, leaf) != NULL;
+        for (k = 0; k < s_srv.no; k++) theirs |= has_leaf(s_srv.o[k].leafs, leaf);
         snprintf(nm, sizeof nm, "%s", name);
         clean(nm);
         if (!theirs && have_leaf(leaf) == 0 && !strstr(s_lack, nm) && ln + strlen(nm) + 3 < sizeof s_lack)
@@ -1246,15 +1336,10 @@ static void vote_need(DWORD now)
     if (s_need[0] && have_leaf(s_told_leaf) == 1) { s_need[0] = 0; if (s_kind == H2_MAPS_ASK_DISC) s_kind = 0; }    /* it has it now */
     if (!s_told[0] || now - s_told_at > 4000) { if (now - last > 30000) asked[0] = 0; return; }
     last = now;
-    if (s_loading || s_kind == H2_MAPS_ASK_DOWNLOAD || !strcmp(asked, s_told) || have_leaf(s_told_leaf) != 0) return;
+    if (s_loading || !strcmp(asked, s_told) || have_leaf(s_told_leaf) != 0) return;
     snprintf(asked, sizeof asked, "%s", s_told);
-    for (i = 0; i < s_srv.no; i++) {            /* a community map: its download is asked about again */
-        char l[164];
-        int k;
-        snprintf(l, sizeof l, " %s ", s_srv.o[i].leafs);
-        if (!strstr(l, s_told_leaf)) continue;
-        for (k = 0; k < s_refused_n; k++) if (s_refused[k] == s_srv.o[i].id) s_refused[k] = 0;
-        return;
+    for (i = 0; i < s_srv.no; i++) {            /* a community map: selected_package fetches it */
+        if (has_leaf(s_srv.o[i].leafs, s_told_leaf)) return;
     }
     snprintf(s_need, sizeof s_need, "%s", s_told);
     s_kind = H2_MAPS_ASK_DISC;
@@ -1282,7 +1367,7 @@ static void voices_note(DWORD now)
 
 void h2_maps_frame(void)
 {
-    static DWORD sent;
+    static DWORD sent, indexed_since;
     DWORD now = GetTickCount();
     if (!s_ready) return;
     if (!h2_server_on()) mic_note(now);
@@ -1301,11 +1386,30 @@ void h2_maps_frame(void)
         LeaveCriticalSection(&s_cs);
     }
     InterlockedExchange(&s_lobby, in_menus() && g_h2_screen_id == 14);
+    if (!s_lobby) {
+        EnterCriticalSection(&s_cs);
+        s_target.leaf[0] = 0;
+        s_srv.n = s_in.n = 0;
+        if (!s_loading) s_attempt_id = 0;
+        LeaveCriticalSection(&s_cs);
+    }
     if (!in_menus()) return;
-    if (s_refresh) {
+    if (!s_loading && s_refresh) {
         int i, k;
         InterlockedExchange(&s_refresh, 0);
-        content_again();
+        if (!indexed_since) {
+            content_again();
+            indexed_since = now ? now : 1;
+        }
+        if (s_auto_leaf[0] && have_leaf(s_auto_leaf) != 1) {
+            if (s_lobby && now - indexed_since < 10000) {
+                InterlockedExchange(&s_refresh, 1);
+                return;
+            }
+            fprintf(stderr, "[MAPS] installed but not indexed: %s\n", s_auto_leaf);
+            InterlockedExchange(&s_tell_n, 0);
+        }
+        indexed_since = 0;
         for (i = 0; i < s_tell_n; i++) {
             uint8_t m[10] = { 'I', 1 };
             wr32(m + 2, s_token); wr32(m + 6, s_tell[i]);
@@ -1314,7 +1418,15 @@ void h2_maps_frame(void)
     }
     EnterCriticalSection(&s_cs);
     party_read(g_h2_screen_id == 14);
-    vote_need(now);
+    if (s_srv.n && !in_party(s_srv.mac)) {
+        s_srv.n = s_in.n = 0;
+        s_target.leaf[0] = 0;
+    }
+    if (s_srv.n && now - s_srv.at < 15000 && !s_loading && !s_refresh && s_lobby && have_leaf("lockout") == 1) {
+        if (selected_package(now)) { s_kind = 0; s_need[0] = 0; }
+        else if (!s_kind) cl_compare();
+    }
+    if (!target_matches(now)) vote_need(now);
     if (s_vote.v.n && s_lobby) {                /* the choices this game doesn't have, for the box */
         int i;
         for (i = 0; i < s_vote.v.n; i++) {
@@ -1323,9 +1435,6 @@ void h2_maps_frame(void)
         }
         s_vote.known = s_vote.v.id;
     }
-    if (s_srv.n && !in_party(s_srv.mac)) s_srv.n = 0;
-    if (s_srv.n) s_token = s_srv.token;
-    if (s_srv.n && now - s_srv.at < 15000 && !s_loading && !s_kind && g_h2_screen_id == 14 && have_leaf("lockout") == 1) cl_compare();
     LeaveCriticalSection(&s_cs);
 }
 

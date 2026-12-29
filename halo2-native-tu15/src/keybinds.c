@@ -251,6 +251,12 @@ static void remove_at(KbMap *m, int c, int k)
     m->count[c]--;
 }
 
+void kb_clear_all(KbMap *m)
+{
+    int c;
+    for (c = 0; c < KB_NCTRL; c++) m->count[c] = 0;
+}
+
 void kb_clear(KbMap *m, int action, int slot)
 {
     int c;

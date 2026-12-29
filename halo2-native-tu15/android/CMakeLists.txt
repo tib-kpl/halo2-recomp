@@ -231,6 +231,7 @@ static const unsigned long long TP_BYTES[TP_PARTS] = { ${_tp_bytes}};
     set(LZMA_DIR ${H2_ROOT}/third_party/lzma)
     add_library(main SHARED ${H2_SERVER_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/app_android.c ${CMAKE_CURRENT_SOURCE_DIR}/app_menu.c ${CMAKE_CURRENT_SOURCE_DIR}/app_touch.c
         ${H2_ROOT}/src/h2_gyro.c   # gyro aiming (issue #56)
+        ${H2_ROOT}/src/h2_padmap.c # the player's own controller buttons
         ${H2_COREMATH_OBJECTS}
         ${CMAKE_CURRENT_SOURCE_DIR}/app_texpack.c
         ${H2_ROOT}/src/h2_buttons.c ${H2_ROOT}/src/h2_button_layout.c   # button prompts (issue #53)
@@ -266,6 +267,36 @@ static const unsigned long long TP_BYTES[TP_PARTS] = { ${_tp_bytes}};
     target_link_libraries(main PRIVATE xboxrecomp OpenSSL::Crypto ${H2_SDL2}/lib/libSDL2.a
         ${H2_SHADERC}/obj/local/arm64-v8a/libshaderc_combined.a ${H2_VK_LIB} android log m dl GLESv2 EGL OpenSLES c++_static c++abi)
     target_link_options(main PRIVATE -Wl,--no-dependent-libraries -Wl,--no-undefined)
+    # libdownloader.so: the disc's Downloader.xbe (Content Download), the Windows halo2_downloader.exe's twin
+    # (../linux-game/CMakeLists.txt): its own generated code with the game's window, renderer and pads, loaded by
+    # DownloadActivity in a process of its own. Not built when a tree has no src/downloader/gen.
+    set(H2_DOWNLOADER_DIR "${H2_RECOMP_DIR}/../downloader" CACHE PATH "src/downloader of a work tree (generated code)")
+    file(GLOB H2_DL_GEN CONFIGURE_DEPENDS "${H2_DOWNLOADER_DIR}/gen/*.c")
+    if(H2_DL_GEN)
+        add_library(h2_dl_gen OBJECT ${H2_DL_GEN})
+        target_include_directories(h2_dl_gen PRIVATE ${H2_ROOT}/src ${H2_DOWNLOADER_DIR} ${H2_DOWNLOADER_DIR}/gen
+            ${XBOXRECOMP_DIR}/include ${XBOXRECOMP_DIR}/src)
+        # the game's recomp_types.h first (same guard): one version of the lifter's helpers for both libraries
+        target_compile_options(h2_dl_gen PRIVATE -w -include stdint.h "SHELL:-include ${H2_COREMATH_HEADER}"
+            "SHELL:-include ${H2_RECOMP_DIR}/gen/recomp_types.h")
+        set_source_files_properties(${H2_DOWNLOADER_DIR}/gen/recomp_dispatch.c PROPERTIES COMPILE_OPTIONS "-URECOMP_GENERATED_CODE")
+        target_compile_definitions(h2_dl_gen PRIVATE RECOMP_GENERATED_CODE)     # before the header above, not after it
+        get_target_property(_dl main SOURCES)
+        list(FILTER _dl EXCLUDE REGEX "/(recomp_manual|h2_switch_cases|h2_account|h2_coop|h2_coop_net|h2_bot|h2_bot_p[234]|h2_server|h2_taps|h2_pace)\\.c$")
+        list(FILTER _dl EXCLUDE REGEX "TARGET_OBJECTS:h2_gen>")
+        add_library(downloader SHARED ${_dl} ${H2_ROOT}/src/downloader/manual.c ${H2_ROOT}/linux-game/downloader_stubs.c
+            $<TARGET_OBJECTS:h2_dl_gen>)
+        h2_embed(downloader ${H2_ROOT})
+        foreach(p INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS LINK_LIBRARIES LINK_OPTIONS)
+            get_target_property(_v main ${p})
+            if(NOT _v STREQUAL "_v-NOTFOUND")
+                set_property(TARGET downloader PROPERTY ${p} "${_v}")
+            endif()
+        endforeach()
+        target_compile_definitions(downloader PRIVATE H2_DOWNLOADER=1)
+    else()
+        message(STATUS "no ${H2_DOWNLOADER_DIR}/gen: libdownloader.so (Content Download) is not built")
+    endif()
     # libh2setup.so: the first-run setup (SetupActivity.java, app_setup.c) runs the PC importers in-process: the game
     # files from the player's disc image, the Map Pack's maps from its disc (installer/, on installer/posix)
     add_library(h2setup SHARED ${CMAKE_CURRENT_SOURCE_DIR}/app_setup.c ${H2_ROOT}/installer/halo2_import.c

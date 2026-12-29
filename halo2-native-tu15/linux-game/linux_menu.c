@@ -38,6 +38,7 @@
 #include "../src/version.h"    /* H2N_VERSION */
 #include <dirent.h>
 #include <stddef.h>
+#include "../src/h2_padmap.h"
 #include <sys/stat.h>
 #include "../src/h2_voices.h"
 #include "../src/h2_maps.h"
@@ -68,16 +69,17 @@ int halo2_shader_build_status(int *done, int *total);
 void halo2_shader_build_background(void);
 
 /* ---- the rows ---- */
-enum { R_SETTING, R_FULLSCREEN, R_GEAR, R_KEY, R_KEYS_RESET, R_CLOSE, R_QUIT, R_UPDATE };
+enum { R_SETTING, R_FULLSCREEN, R_GEAR, R_KEY, R_KEYS_RESET, R_KEYS_CLEAR, R_PAD_RESET, R_CLOSE, R_QUIT, R_UPDATE };
 typedef struct { int kind, setting; } Row;     /* setting: the app_menu setting, or the key action (R_KEY) */
 static Row s_rows[64];
 static int s_nrows;
-enum { TAB_DISPLAY, TAB_GRAPHICS, TAB_GAMEPLAY, TAB_AUDIO, TAB_CONTROLS, TAB_COUNT };
-static const char *const TAB_NAMES[TAB_COUNT] = { "DISPLAY", "GRAPHICS", "GAMEPLAY", "AUDIO", "CONTROLS" };
+enum { TAB_DISPLAY, TAB_GRAPHICS, TAB_GAMEPLAY, TAB_AUDIO, TAB_PAD, TAB_CONTROLS, TAB_COUNT };
+static const char *const TAB_NAMES[TAB_COUNT] = { "DISPLAY", "GRAPHICS", "GAMEPLAY", "AUDIO", "CONTROLLER", "CONTROLS" };
 static int s_tab;
 /* the key binding rows (CONTROLS): the player's keys, the slot chosen, listening for a key */
 static KbMap s_km;
 static int s_col, s_listen;
+static int s_clear_armed;       /* Clear All asks once more */
 static char s_key_note[160];    /* after a binding: which action the key was taken from */
 
 typedef struct { const char *name, *label, *help; } Text;
@@ -149,6 +151,22 @@ static const Text TEXTS[] = {
     { "mic_auto", "Automatic microphone level", "Brings a quiet or a loud voice to the same level by itself." },
     { "mic_noise", "Noise reduction",
       "Keeps fans, hum and other background noise out while you are not speaking. High needs a louder voice." },
+    /* CONTROLLER (h2_padmap.h; the PC's words) */
+#define PAD_HELP "The button that does this while you play. Changing one here replaces the profile's Button Layout. On PlayStation, A is Cross, B Circle, X Square and Y Triangle."
+    { "pad_jump", "Jump", PAD_HELP },
+    { "pad_melee", "Melee attack", PAD_HELP },
+    { "pad_action", "Reload / action", PAD_HELP },
+    { "pad_switch", "Switch weapon", PAD_HELP },
+    { "pad_grenade_type", "Switch grenade", PAD_HELP },
+    { "pad_light", "Flashlight", PAD_HELP },
+    { "pad_fire", "Fire weapon", PAD_HELP },
+    { "pad_grenade", "Grenade / left weapon", PAD_HELP },
+    { "pad_crouch", "Crouch", PAD_HELP },
+    { "pad_zoom", "Zoom", PAD_HELP },
+    { "pad_score", "Multiplayer score", PAD_HELP },
+    { "pad_pause", "Pause", PAD_HELP },
+    { "pad_sticks", "Thumbsticks",
+      "As in the profile follows Halo 2's own Thumbsticks setting. The other two set it here instead, for every controller." },
     { "language", "Language",
       "The game's text and this menu. The menu changes at once, the game's text the next time the game starts." },
 };
@@ -163,6 +181,8 @@ static const char *const TAB_ROWS[TAB_COUNT][16] = {
     { "fov", "center_crosshair", "button_prompts", "language", "public_server", "*gear" },
     { "speakers", "reverb", "vol_master", "vol_music", "vol_dialogue", "vol_effects", "vol_ambient",
       "mic_mode", "mic_volume", "mic_auto", "mic_noise" },
+    { "pad_jump", "pad_melee", "pad_action", "pad_switch", "pad_grenade_type", "pad_light",
+      "pad_fire", "pad_grenade", "pad_crouch", "pad_zoom", "pad_score", "pad_pause", "pad_sticks" },
     { "vibration", "mouse_aim", "mouse_sens", "mouse_invert", "crouch_toggle", "zoom_hold",
       "gyro_aim", "gyro_sens", "gyro_invert_x", "gyro_invert_y" },
 };
@@ -189,6 +209,13 @@ static int s_has_touch = -1;    /* a touchscreen (SDL_GetTouchDevices, or a tap 
 static const Text T_CLOSE = { "", "CLOSE MENU", "Back to the game." };
 static const Text T_KEYS_RESET = { "", "Reset keys to defaults", "Every key back to the PC game's layout (WASD, "
                                    "Space jump, the mouse to aim and fire)." };
+static const Text T_KEYS_CLEAR = { "", "Clear All", "Takes every key off every action, to set each one yourself. The menus keep "
+                                   "working: arrows, Enter, Space and Backspace." };
+static const Text T_KEYS_CLEAR2 = { "", "Press again to clear", "Press Clear All again to take every key off every action." };
+static const Text T_PAD_RESET = { "", "Reset to Default", "Every controller button and the thumbsticks back to the game's own." };
+static const char *const PAD_NAMES[] = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Left stick click", "Right stick click",
+                                         "D-pad up", "D-pad down", "D-pad left", "D-pad right", "BACK", "START" };
+static const char *const STICK_NAMES[] = { "As in the profile", "Left moves, right looks", "Right moves, left looks" };
 static const Text T_QUIT = { "", "QUIT GAME", "Quit Halo 2. A campaign continues from its last checkpoint." };
 
 static const Text *setting_text(const char *name)
@@ -362,7 +389,9 @@ static void rows_build(void)
             s_rows[s_nrows++].setting = i;
         }
         s_rows[s_nrows++].kind = R_KEYS_RESET;
+        s_rows[s_nrows++].kind = R_KEYS_CLEAR;
     }
+    if (s_tab == TAB_PAD) s_rows[s_nrows++].kind = R_PAD_RESET;
     if (update_row_shown()) s_rows[s_nrows++].kind = R_UPDATE;
     s_rows[s_nrows++].kind = R_CLOSE;
     s_rows[s_nrows++].kind = R_QUIT;
@@ -376,6 +405,8 @@ static const Text *row_text_en(int r)
     if (s_rows[r].kind == R_FULLSCREEN) return &T_FULLSCREEN;
     if (s_rows[r].kind == R_GEAR) return &T_GEAR;
     if (s_rows[r].kind == R_KEYS_RESET) return &T_KEYS_RESET;
+    if (s_rows[r].kind == R_KEYS_CLEAR) return s_clear_armed ? &T_KEYS_CLEAR2 : &T_KEYS_CLEAR;
+    if (s_rows[r].kind == R_PAD_RESET) return &T_PAD_RESET;
     if (s_rows[r].kind == R_KEY) {
         const KbAction *a = &kb_actions[s_rows[r].setting];
         key.name = "";      /* row_text compares it */
@@ -422,6 +453,17 @@ static const Text *row_text(int r)
     t.label = T(e->label);
     t.help = T(e->help);
     if (is_hires_row(r) && hires_help()) t.help = hires_help();
+    if (!strncmp(e->name, "pad_", 4)) {         /* a button with two actions says so */
+        static char note[160];
+        int v[H2P_COUNT], i, first = app_menu_setting_index("pad_jump"), other;
+        for (i = 0; i < H2P_COUNT; i++) app_menu_setting(first + i, &v[i], NULL, NULL, NULL);
+        other = h2_padmap_shared(v, s_rows[r].setting - first);
+        if (other >= 0) {
+            snprintf(note, sizeof note, T("This button also does: %s."),
+                     T(setting_text(app_menu_setting(first + other, NULL, NULL, NULL, NULL))->label));
+            t.help = note;
+        }
+    }
     if (!strcmp(e->name, "language") && voices_help(app_menu_value("language"))) t.help = voices_help(app_menu_value("language"));
     return &t;
 }
@@ -466,6 +508,8 @@ static void value_text(int r, char *out, size_t n)
         snprintf(out, n, "%s", v >= 0 && v <= 4 ? T(W[v]) : "?");
     }
     else if (!strcmp(name, "gyro_aim")) snprintf(out, n, "%s", T(v == 2 ? "While zoomed" : v ? "Always" : "Off"));
+    else if (!strcmp(name, "pad_sticks")) snprintf(out, n, "%s", T(STICK_NAMES[v % 3]));
+    else if (!strncmp(name, "pad_", 4)) snprintf(out, n, "%s", T(PAD_NAMES[v & 15]));
     else if (!strcmp(name, "mic_mode")) snprintf(out, n, "%s", T(v == 2 ? "Push to talk" : v ? "Always on" : "Off"));
     else if (!strcmp(name, "mic_noise")) snprintf(out, n, "%s", T(v == 3 ? "High" : v == 2 ? "Medium" : v ? "Low" : "Off"));
     else if (!strcmp(name, "crouch_toggle")) snprintf(out, n, "%s", T(v ? "Toggle" : "Hold"));
@@ -642,7 +686,8 @@ static float text(float x, int top, const char *s, float px, uint32_t c)
     return x;
 }
 
-/* words wrapped into the width; returns the lines drawn */
+/* words wrapped into the width; returns the lines drawn (only counted while s_count_lines) */
+static int s_count_lines;
 static int text_wrap(int x, int top, int width, const char *s, float px, uint32_t c, int line_h, int max_lines)
 {
     char line[512];
@@ -665,7 +710,7 @@ static int text_wrap(int x, int top, int width, const char *s, float px, uint32_
         }
         memcpy(line, s, n);
         line[n] = 0;
-        text((float)x, top + lines * line_h, line, px, c);
+        if (!s_count_lines) text((float)x, top + lines * line_h, line, px, c);
         lines++;
         s += n;
         while (*s == ' ') s++;
@@ -894,7 +939,8 @@ static void draw_menu(void)
         int tw = (pw - U(64)) / TAB_COUNT;
         for (i = 0; i < TAB_COUNT; i++) {
             int x0 = U(32) + i * tw + U(3), x1 = U(32) + (i + 1) * tw - U(3), on = i == s_tab;
-            float px = (float)U(18);
+            float px = (float)U(18), nw = text_w(T(TAB_NAMES[i]), px);
+            if (nw > x1 - x0 - U(8)) px *= (x1 - x0 - U(8)) / nw;      /* a long name in another language */
             chamfer(x0, tab_top, x1, tab_top + tab_h, U(8), on ? C_LIT : C_HELP_BG, on ? C_LIT_EDGE : C_EDGE,
                     U(1.5f) > 0 ? U(1.5f) : 1);
             text(x0 + (x1 - x0 - text_w(T(TAB_NAMES[i]), px)) / 2, tab_top + (tab_h - (int)(px * 1.17f)) / 2,
@@ -962,12 +1008,17 @@ static void draw_menu(void)
     {
         int top = ph - U(122), bot = ph - U(56);
         chamfer(U(32), top, pw - U(32), bot, U(8), C_HELP_BG, C_HELP_EDGE, U(1.5f) > 0 ? U(1.5f) : 1);
+        const char *say;
+        int long3;
         t = s_quit ? NULL : row_text(s_sel);
-        text_wrap(U(46), top + U(10), pw - U(92),
-                  t ? t->help : s_quit == 3 ? (s_quit_yes ? T("Your system asks for your password (a window may open behind the "
+        say = t ? t->help : s_quit == 3 ? (s_quit_yes ? T("Your system asks for your password (a window may open behind the "
                                    "game), then System Link games from other machines show up.") : s_fw_no_help)
-                  : "",
-                  (float)U(17), C_DIM, U(23), 2);
+                  : "";
+        s_count_lines = 1;                      /* more than two lines: three smaller ones */
+        long3 = text_wrap(U(46), top, pw - U(92), say, (float)U(17), C_DIM, U(23), 3) > 2;
+        s_count_lines = 0;
+        if (long3) text_wrap(U(46), top + U(6), pw - U(92), say, 15.0f * s_u, C_DIM, U(18), 3);
+        else text_wrap(U(46), top + U(10), pw - U(92), say, (float)U(17), C_DIM, U(23), 2);
     }
 
     /* the prompts */
@@ -1313,6 +1364,7 @@ static void close_menu_player(void)
 
 static void close_menu(void)
 {
+    s_clear_armed = 0;
     s_open = 0;
     s_quit = 0;
     s_quit_only = 0;
@@ -1415,6 +1467,26 @@ static void keys_reset(void)
     s_dirty = 1;
 }
 
+/* Clear All: no key on any action, for a player who sets every one (h2_keys.c keeps the menus' own keys working) */
+static void keys_clear(void)
+{
+    s_dirty = 1;
+    if (!s_clear_armed) { s_clear_armed = 1; return; }
+    s_clear_armed = 0;
+    kb_clear_all(&s_km);
+    s_key_note[0] = 0;
+    keys_save();
+    fprintf(stderr, "[MENU] every key cleared\n");
+}
+
+static void pad_reset(void)
+{
+    static const int d[H2P_COUNT] = H2P_DEFAULTS;
+    int i, first = app_menu_setting_index("pad_jump");
+    for (i = 0; i < H2P_COUNT; i++) app_menu_setting_set(first + i, d[i]);
+    s_dirty = 1;
+}
+
 static void change(int dir)
 {
     Row *row = &s_rows[s_sel];
@@ -1439,7 +1511,7 @@ static void change(int dir)
         else if (!strcmp(name, "mouse_sens") || !strcmp(name, "gyro_sens")) v = ord_step(SENS_ORDER, (int)(sizeof SENS_ORDER / sizeof SENS_ORDER[0]), v, dir);
         else {
             v += dir * step;
-            if (hi - lo == 1) v = v > hi ? lo : (v < lo ? hi : v);     /* a switch wraps */
+            if (hi - lo == 1 || !strncmp(name, "pad_", 4)) v = v > hi ? lo : (v < lo ? hi : v);     /* a switch wraps */
         }
         if (v < lo) v = lo;
         if (v > hi) v = hi;
@@ -1459,6 +1531,7 @@ static void change(int dir)
 static void switch_tab(int tab)
 {
     s_tab = (tab + TAB_COUNT) % TAB_COUNT;
+    s_clear_armed = 0;
     rows_build();
     s_sel = 0;
     s_scroll = 0;
@@ -1495,6 +1568,9 @@ static int campaign_can_save(void)
 {
     const volatile uint8_t *m = (const volatile uint8_t *)g_xbox_mem_offset;
     uint32_t opt;
+#ifdef H2_DOWNLOADER
+    return 0;                           /* the content downloader: no campaign, other code at these addresses */
+#endif
     if (!m) return 0;
     opt = *(const volatile uint32_t *)(m + 0x4F3218u);
     if (!((opt >= 0x10000u && opt < 0x8000000u) || (opt >= 0x80000000u && opt < 0x88000000u))) return 0;
@@ -1608,6 +1684,8 @@ static void press(void)
     case R_QUIT: s_quit = 1; s_quit_yes = 0; s_dirty = 1; break;
     case R_KEY: s_listen = 1; s_key_note[0] = 0; s_dirty = 1; break;
     case R_KEYS_RESET: keys_reset(); break;
+    case R_KEYS_CLEAR: keys_clear(); break;
+    case R_PAD_RESET: pad_reset(); break;
     case R_UPDATE: update_press(); break;
     default: change(+1); break;
     }
@@ -1637,6 +1715,7 @@ static void move(int dir)
         if (dir == 3 || dir == 4) { s_quit_yes = dir == 4; s_dirty = 1; }
         return;
     }
+    if (dir == 1 || dir == 2) s_clear_armed = 0;
     if (dir == 1) { s_sel = (s_sel + s_nrows - 1) % s_nrows; s_key_note[0] = 0; }
     else if (dir == 2) { s_sel = (s_sel + 1) % s_nrows; s_key_note[0] = 0; }
     else change(dir == 3 ? -1 : +1);
@@ -1778,7 +1857,7 @@ static void menu_mouse(const SDL_Event *e)
             return;
         }
         r = row_at(x, y);
-        if (r >= 0 && r != s_sel) { s_sel = r; s_key_note[0] = 0; s_dirty = 1; }
+        if (r >= 0 && r != s_sel) { s_clear_armed = 0; s_sel = r; s_key_note[0] = 0; s_dirty = 1; }
         return;
     }
     if (e->type == SDL_EVENT_MOUSE_WHEEL) {
@@ -1806,6 +1885,7 @@ static void menu_mouse(const SDL_Event *e)
         if (in_box(x, y, s_hit_tab[i])) { if (i != s_tab) switch_tab(i); return; }
     r = row_at(x, y);
     if (r < 0) return;
+    if (r != s_sel) s_clear_armed = 0;
     s_sel = r;
     s_dirty = 1;
     if (s_rows[r].kind == R_KEY) {

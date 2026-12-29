@@ -74,6 +74,15 @@ fi
 [ "$MODE" = install ] && exec "$PY" "$SHARE/setup.py" "$@"
 
 DIR=${H2_DIR:-$OWN}
+# RecompLauncher (RECOMPLAUNCHER=1) runs this unpacked, in the game's folder (no APPIMAGE), and sets the game up itself:
+# never Setup there (it would copy the game elsewhere and add menu entries)
+if [ "$RECOMPLAUNCHER" = 1 ]; then
+    if [ ! -f "$DIR/game_files/default.xbe" ]; then
+        echo "No game files in $DIR/game_files: set the game up again in RecompLauncher (Set Up Again)." >&2
+        exit 1
+    fi
+    [ "$MODE" = settings ] || MODE=play
+fi
 
 # ---- Halo 2 Settings; with no game here yet, Setup ----
 if [ "$MODE" = settings ]; then
@@ -112,6 +121,8 @@ if [ "$MODE" != setup ] && [ -f "$DIR/game_files/default.xbe" ]; then
             sed -i "s|^Exec=\".*\"|Exec=\"$X\"|" "$e" 2>/dev/null
         fi
     done
+    # the content downloader (app_linux.c, Main menu > Content Download): this AppImage started again as it
+    [ "$H2_PROGRAM" = halo2_downloader ] && [ -x "$BIN/halo2_downloader" ] && exec "$BIN/halo2_downloader" "$@"
     exec "$BIN/halo2" "$@"
 fi
 if [ "$MODE" = play ]; then

@@ -131,6 +131,7 @@ set(H2_GAME_SOURCES
     ${H2_ROOT}/src/h2_gyro.c
     ${H2_ROOT}/src/keybinds.c
     ${H2_ROOT}/src/h2_keys.c
+    ${H2_ROOT}/src/h2_padmap.c
     ${CMAKE_CURRENT_SOURCE_DIR}/game_stubs.c
 )
 add_executable(halo2 ${H2_GAME_SOURCES} ${H2_COREMATH_OBJECTS} $<TARGET_OBJECTS:h2_gen> $<TARGET_OBJECTS:h2_vk> $<TARGET_OBJECTS:h2_vk_hlsl>)
@@ -167,6 +168,37 @@ if(H2_LTO AND H2_LLD AND CMAKE_C_COMPILER_ID MATCHES "Clang")
         endif()
     endforeach()
     target_link_options(halo2 PRIVATE -flto=thin -Wl,--thinlto-cache-dir=${CMAKE_BINARY_DIR}/thinlto)
+endif()
+
+# halo2_downloader: the disc's Downloader.xbe (Main menu > Content Download), the Windows halo2_downloader.exe's twin
+# (../CMakeLists.txt): its own generated code (src/downloader/gen), the game's window, renderer, pads and settings,
+# without the game's own hooks, bots, co-op and account code. app_linux.c goes from one program to the other.
+set(H2_DOWNLOADER_DIR "${H2_RECOMP_DIR}/../downloader" CACHE PATH "src/downloader of a work tree (generated code)")
+file(GLOB H2_DL_GEN CONFIGURE_DEPENDS "${H2_DOWNLOADER_DIR}/gen/*.c")
+if(H2_DL_GEN)
+    add_library(h2_dl_gen OBJECT ${H2_DL_GEN})
+    target_include_directories(h2_dl_gen PRIVATE ${H2_ROOT}/src ${H2_DOWNLOADER_DIR} ${H2_DOWNLOADER_DIR}/gen
+        ${XBOXRECOMP_DIR}/include ${XBOXRECOMP_DIR}/src)
+    # the game's recomp_types.h first (same guard): one version of the lifter's helpers for both programs
+    target_compile_options(h2_dl_gen PRIVATE -w -include stdint.h "SHELL:-include ${H2_COREMATH_HEADER}"
+        "SHELL:-include ${H2_RECOMP_DIR}/gen/recomp_types.h")
+    set_source_files_properties(${H2_DOWNLOADER_DIR}/gen/recomp_dispatch.c PROPERTIES COMPILE_OPTIONS "-URECOMP_GENERATED_CODE")
+    target_compile_definitions(h2_dl_gen PRIVATE RECOMP_GENERATED_CODE)     # before the header above, not after it
+    set(H2_DL_SOURCES ${H2_GAME_SOURCES})
+    list(FILTER H2_DL_SOURCES EXCLUDE REGEX "/(recomp_manual|h2_switch_cases|h2_account|h2_coop|h2_coop_net|h2_bot|h2_bot_p[234]|h2_server|h2_taps|h2_pace)\\.c$")
+    add_executable(halo2_downloader ${H2_DL_SOURCES} ${H2_ROOT}/src/downloader/manual.c ${CMAKE_CURRENT_SOURCE_DIR}/downloader_stubs.c
+        ${H2_COREMATH_OBJECTS} $<TARGET_OBJECTS:h2_dl_gen> $<TARGET_OBJECTS:h2_vk> $<TARGET_OBJECTS:h2_vk_hlsl>)
+    h2_embed(halo2_downloader ${H2_ROOT})
+    foreach(p INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS LINK_LIBRARIES LINK_OPTIONS LINKER_LANGUAGE
+              BUILD_WITH_INSTALL_RPATH INSTALL_RPATH)
+        get_target_property(_v halo2 ${p})
+        if(NOT _v STREQUAL "_v-NOTFOUND")
+            set_property(TARGET halo2_downloader PROPERTY ${p} "${_v}")
+        endif()
+    endforeach()
+    target_compile_definitions(halo2_downloader PRIVATE H2_DOWNLOADER=1)
+else()
+    message(STATUS "no ${H2_DOWNLOADER_DIR}/gen: halo2_downloader (Content Download) is not built")
 endif()
 
 # the disc importers (as linux-server): the game sets itself up from the player's disc images (disc_setup.c)

@@ -43,11 +43,11 @@ final class SettingsMenu extends Dialog {
 
     private static final int C_PANEL = 0xF20A1A33, C_EDGE = 0xFF4A7BC0, C_TITLE = 0xFFDDEBFF, C_TEXT = 0xFFC4D6EF,
             C_SEL_BG = 0xFF1E4680, C_SEL_TEXT = 0xFFFFFFFF, C_HELP = 0xFF8FB0D8, C_BTN = 0xFF1B3560, C_ON = 0xFF2A5A9A;
-    private static final String[] PAGES = { "Display", "Game", "Controls", "Online", "Audio" };
+    private static final String[] PAGES = { "Display", "Game", "Controls", "Buttons", "Online", "Audio" };
     /* the Audio page has the microphone only, so it is there where voice chat runs (app_menu.c) */
     private static int sPages;
     private static int pages() {
-        if (sPages == 0) sPages = MainActivity.nativeSettingsGet().contains("mic_mode=") ? 5 : 4;
+        if (sPages == 0) sPages = MainActivity.nativeSettingsGet().contains("mic_mode=") ? 6 : 5;
         return sPages;
     }
     /* each page's rows in order; a setting that is on none of them goes to Game */
@@ -56,7 +56,9 @@ final class SettingsMenu extends Dialog {
         { "fov", "center_crosshair", "motion_blur", "cutscene_fill", "language", "voice_pack", "add_maps", "bot" },
         { "button_prompts", "touch_controls", "touch_layout", "touch_opacity", "touch_size", "touch_look", "touch_double_tap",
           "gyro_aim", "gyro_sens", "gyro_invert_x", "gyro_invert_y" },
-        { "public_server", "server_address" },
+        { "pad_jump", "pad_melee", "pad_action", "pad_switch", "pad_grenade_type", "pad_light",
+          "pad_fire", "pad_grenade", "pad_crouch", "pad_zoom", "pad_score", "pad_pause", "pad_sticks", "pad_reset" },
+        { "public_server", "server_address", "xbox_live" },
         { "mic_mode", "mic_volume", "mic_auto", "mic_noise", "mic_echo" },
     };
     private static int sPage;                   /* the page last open, while the game runs */
@@ -132,11 +134,33 @@ final class SettingsMenu extends Dialog {
         case "mic_auto": return "Automatic microphone level";
         case "mic_noise": return "Noise reduction";
         case "mic_echo": return "Echo removal";
+        case "pad_jump": return "Jump";
+        case "pad_melee": return "Melee attack";
+        case "pad_action": return "Reload / action";
+        case "pad_switch": return "Switch weapon";
+        case "pad_grenade_type": return "Switch grenade";
+        case "pad_light": return "Flashlight";
+        case "pad_fire": return "Fire weapon";
+        case "pad_grenade": return "Grenade / left weapon";
+        case "pad_crouch": return "Crouch";
+        case "pad_zoom": return "Zoom";
+        case "pad_score": return "Multiplayer score";
+        case "pad_pause": return "Pause";
+        case "pad_sticks": return "Thumbsticks";
         default: return key;
         }
     }
 
+    /* the player's own controller buttons (h2_padmap.h): its numbers, the PC's CONTROLLER tab's words */
+    private static final String[] PAD = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Left stick click",
+            "Right stick click", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "BACK", "START" };
+    private static final String[] STICKS = { "As in the profile", "Left moves, right looks", "Right moves, left looks" };
+    private static final int[] PAD_DEFAULTS = { 0, 1, 2, 3, 4, 5, 7, 6, 8, 9, 14, 15, 0 };
+    private static boolean isPad(Row r) { return r.key.startsWith("pad_") && !r.action; }
+
     private static String help(String key) {
+        if (key.equals("pad_sticks")) return "As in the profile follows Halo 2's own Thumbsticks setting. The other two set it here instead, for every controller.";
+        if (key.startsWith("pad_")) return "The button that does this while you play. Changing one here replaces the profile's Button Layout. On PlayStation, A is Cross, B Circle, X Square and Y Triangle.";
         switch (key) {
         case "resolution": return "How sharp the 3D view is. 1x: the Xbox's own size made wider (fastest). Match display: "
                 + "as sharp as this screen; costs more GPU, and the game steps down by itself if the GPU falls behind. 2x and 4x: "
@@ -180,6 +204,8 @@ final class SettingsMenu extends Dialog {
     }
 
     private static String valueText(Row r) {
+        if (r.key.equals("pad_sticks")) return tr(STICKS[r.value % 3]);
+        if (isPad(r)) return tr(PAD[r.value & 15]);
         switch (r.key) {
         case "resolution": return r.value == 3 ? "4x" : r.value == 2 ? "2x" : r.value != 0 ? tr("Match display") : "1x";
         case "frame_rate": return r.value == 2 ? tr("Auto") : r.value != 0 ? "60 fps" : "30 fps";
@@ -206,7 +232,7 @@ final class SettingsMenu extends Dialog {
         return !r.action && r.lo == 0 && r.hi == 1 && !r.key.equals("resolution") && !r.key.equals("frame_rate");
     }
     private static boolean isSlider(Row r) {
-        return !r.action && r.step > 0 && (r.hi - r.lo) / r.step >= 4 && !r.key.equals("button_prompts") &&
+        return !r.action && !isPad(r) && r.step > 0 && (r.hi - r.lo) / r.step >= 4 && !r.key.equals("button_prompts") &&
                !r.key.equals("language");
     }
 
@@ -264,9 +290,13 @@ final class SettingsMenu extends Dialog {
         addAction("touch_layout", "Edit touch controls",
                 "Move the on-screen controls, change the size of each one, and add or remove them, for playing "
                 + "and for the menus.");
+        addAction("pad_reset", "Reset to Default", "Every controller button and the thumbsticks back to the game's own.");
         addAction("server_address", "Server address",
                 "Games on this Wi-Fi are found by themselves, and over Tailscale once a PC or server in your "
                 + "tailnet runs the game. To reach one directly, choose this and type its address (100.x.y.z) or name.");
+        if (!(mAct instanceof DownloadActivity)) addAction("xbox_live", "Xbox Live",
+                "Your own console's identity and Insignia account, to play over Xbox Live and for Content Download. Halo 2 closes "
+                + "to open this page.");
         addAction("voice_pack", "Voice packs",
                 "The campaign's voices in another language, from your own Halo 2 disc of that region (its .iso; about "
                 + "3.5 GB each). The Language setting then uses them.");
@@ -417,7 +447,7 @@ final class SettingsMenu extends Dialog {
             r.val.setGravity(r.action ? Gravity.END | Gravity.CENTER_VERTICAL : Gravity.CENTER);
             r.val.setEllipsize(android.text.TextUtils.TruncateAt.END);
             l.addView(r.val, r.action ? new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 10)
-                                      : new LinearLayout.LayoutParams(dp(130), ViewGroup.LayoutParams.WRAP_CONTENT));
+                                      : new LinearLayout.LayoutParams(dp(isPad(r) ? 190 : 130), ViewGroup.LayoutParams.WRAP_CONTENT));
             r.right = arrow(l, r.action ? "\u203A" : "\u25B6", r.action ? null : () -> { chosen(r); step(r, 1); refresh(); });
             l.setOnClickListener(v -> { chosen(r); choose(); if (isShowing()) refresh(); });
         }
@@ -510,6 +540,12 @@ final class SettingsMenu extends Dialog {
             h = (voicePacks() >> s.get(mSel).value & 1) != 0
                 ? "Text and campaign voices: you have this language's voice pack. The game changes the next time it starts."
                 : "Text only. The campaign's voices in this language need a voice pack: add one with Voice packs below.";
+        if (mShowSel && mSel < s.size() && isPad(s.get(mSel)) && !s.get(mSel).key.equals("pad_sticks"))
+            for (Row o : s)                     /* a button with two actions says so */
+                if (o != s.get(mSel) && isPad(o) && !o.key.equals("pad_sticks") && o.value == s.get(mSel).value) {
+                    h = String.format(tr("This button also does: %s."), tr(o.label));
+                    break;
+                }
         String keys = padConnected() ? tr("L1 / R1 page    A choose    B close") : "";
         mHelp.setText(h.isEmpty() ? keys : tr(h));
         if (mScrollTo && mSel < s.size()) {     /* keep the chosen row in view */
@@ -548,6 +584,8 @@ final class SettingsMenu extends Dialog {
             try { have = MapsActivity.installed(MainActivity.nativeInstallDir()).size(); } catch (Throwable t) { }
             return have + " / " + MapsActivity.count();
         }
+        if (r.key.equals("xbox_live"))
+            return tr(new java.io.File(MainActivity.nativeInstallDir(), "data/Identity/titlekeys.bin").isFile() ? "Set up" : "Not set up");
         if (r.key.equals("texture_pack"))
             return mPackAsk ? tr("Tap again to stop") : TexturePackJob.status();
         if (r.key.equals("server_address")) {
@@ -601,8 +639,12 @@ final class SettingsMenu extends Dialog {
         if (r.key.equals("server_address")) askServerAddress();
         else if (r.key.equals("touch_layout")) { dismiss(); mAct.openEditor(); }
         else if (r.key.equals("vulkan_driver")) askVulkanDriver();
-        else if (r.key.equals("voice_pack")) { dismiss(); mAct.openVoices(); }
+        else if (r.key.equals("pad_reset")) {
+            int i = 0;
+            for (Row p : s) if (isPad(p)) set(p, PAD_DEFAULTS[i++]);
+        } else if (r.key.equals("voice_pack")) { dismiss(); mAct.openVoices(); }
         else if (r.key.equals("add_maps")) { dismiss(); mAct.openMaps(); }
+        else if (r.key.equals("xbox_live")) { dismiss(); mAct.openIdentity(); }
         else if (r.key.equals("texture_pack")) {
             if (TexturePackJob.state == TexturePackJob.RUNNING) {
                 if (!mPackAsk) { mPackAsk = true; return; }

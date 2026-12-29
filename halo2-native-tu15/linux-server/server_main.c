@@ -91,7 +91,13 @@ void h2_vblank_wait(uint32_t target_lo, uint32_t target_hi)
 }
 
 /* ---- the null GPU (main.c, the Windows server's) ---- */
+#ifdef H2_DOWNLOADER
+#define HALO2_D3D_DEVICE_PTR    0x0004F4C8u     /* Downloader.xbe (main.c has the same) */
+#define H2_XBE_FILE             "game_files/downloader.xbe"
+#else
 #define HALO2_D3D_DEVICE_PTR    0x00411568u
+#define H2_XBE_FILE             "game_files/default.xbe"
+#endif
 #define HALO2_D3D_FENCE_GET_PTR 0x30u
 #define HALO2_D3D_FENCE_EVENT   0x1DCCu
 #define HALO2_D3D_FENCE_NOTIFY  5u
@@ -411,10 +417,11 @@ static void server_ini_ensure(const char *root)
         WritePrivateProfileStringA("server", "enabled", "1", p);
 }
 
-#ifdef H2_LINUX_GAME
+#ifdef H2_APP
 /* ---- the player's console identity for Xbox Live (Insignia), saved by the Halo 2 Settings app
  * (linux-game/appimage/h2_identity.py; Windows: config.exe's XBOX LIVE tab, h2_release.c) ----
- * The Linux game only, never the dedicated server or the Android app. Used when all of it is there and the
+ * The Android app has it from its own import screen (IdentityActivity.java).
+ * The game only, never the dedicated server. Used when all of it is there and the
  * console's EEPROM opens with the key from the player's own BIOS (toolkit console_id.c); else the game runs as it
  * does with no identity. The hard-drive key comes out of the EEPROM itself: it is never put in the environment.
  *
@@ -576,6 +583,10 @@ static void linux_identity(void)
     if (!xbox_ConsoleIdentityVerified()) {
         fprintf(stderr, "[ACCT] no verified console identity in data/Identity: nothing is sent\n");
         fflush(NULL);
+        {
+            extern void h2_account_result_file(int result);     /* h2_account.c */
+            h2_account_result_file(11);
+        }
         _exit(11);                  /* H2_ACCT_ERR_LOGON */
     }
     halo2_shader_build_background();
@@ -686,6 +697,14 @@ int main(int argc, char **argv)
     h2_diag_start_log();
 #endif
 
+#ifdef H2_DOWNLOADER
+    /* The disc's content downloader takes its controller from the bring-up scan (ohci.c), one pad, no Communicator
+     * (main.c, the Windows one). app_linux.c clears these for the way back to the game. */
+    setenv("RECOMP_USB_PLUG", "boot", 1);
+    setenv("RECOMP_USB_PADS", "1", 1);
+    setenv("RECOMP_USB_XBLC", "0", 1);
+    setenv("H2_NO_SHADER_BUILD", "1", 1);       /* the starter list's shaders are the game's */
+#endif
     /* main.c's defaults, plus the server's: the NIC on, nothing on screen, no sound, no host controllers */
     set_default("RECOMP_VBLANK", "paced");
     set_default("RECOMP_PB_EXEC", "1");
@@ -740,10 +759,10 @@ int main(int argc, char **argv)
     {   /* the console identity, when the install has one (h2_release.c does the same on Windows) */
         struct stat st;
         if (stat("data/Identity/eeprom.bin", &st) == 0) set_default("RECOMP_XBOX_EEPROM", "data/Identity/eeprom.bin");
-#ifdef H2_LINUX_GAME
+#ifdef H2_APP
         linux_identity();           /* verified: Xbox Live, as on Windows */
 #endif
-        /* The server and the Android app take only the EEPROM (its network address). Not its key (eepromkey.bin):
+        /* The server takes only the EEPROM (its network address). Not its key (eepromkey.bin):
          * the toolkit can verify an identity on Linux since 2026-12-22, and a verified one gives the game the
          * console's hard-drive key, which nothing here was ever made with.
          * Not the identity's title keys either (data/Identity/titlekeys.bin): the signature key in them also signs saves,
@@ -787,8 +806,8 @@ int main(int argc, char **argv)
 #endif
 
     fprintf(stderr, "[BOOT] Halo 2 dedicated server (Linux) in %s\n", root);
-    if (!load_file("game_files/default.xbe", &xbe, &xbe_size)) {
-        fprintf(stderr, "[BOOT] cannot read game_files/default.xbe\n");
+    if (!load_file(H2_XBE_FILE, &xbe, &xbe_size)) {
+        fprintf(stderr, "[BOOT] cannot read %s\n", H2_XBE_FILE);
         return 1;
     }
     if (!xbox_MemoryLayoutInit(xbe, xbe_size)) {
@@ -846,7 +865,9 @@ int main(int argc, char **argv)
         xbox_path_init(h2_game_name(), h2_data_name());
     }
     xbox_kernel_bridge_init();
+#ifndef H2_DOWNLOADER
     halo2_content_sign();
+#endif
     xbox_OhciInit();
     xbox_NvnetInit();               /* System Link: UDP port 30740 (RECOMP_NET_PORT) */
 

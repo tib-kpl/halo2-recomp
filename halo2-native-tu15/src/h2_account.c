@@ -584,12 +584,26 @@ static void step(void)
     }
 }
 
+#ifndef _WIN32
+/* The Android app's recovery runs in an Activity's process, whose exit code nobody gets: the result goes into the file
+ * the import screen named (RecoverActivity.java). Nothing but the number. */
+void h2_account_result_file(int result)
+{
+    const char *p = getenv("H2_ACCT_RESULT");
+    FILE *f = p && *p ? fopen(p, "w") : NULL;
+    if (!f) return;
+    fprintf(f, "%d\n", result);
+    fclose(f);
+}
+#endif
+
 static void finish(void)
 {
     if (s_mode != MODE_RECOVER) return;
     fprintf(stderr, "[ACCT] account recovery finished: result %d\n", s_result);
     fflush(stderr);
 #ifndef _WIN32
+    h2_account_result_file(s_result);
     Sleep(200);                 /* the log's own thread (h2_diag.c) takes the last lines from its pipe */
     _exit(s_result);            /* not exit(): its teardown runs under the game's other threads (app_linux.c quit_now) */
 #endif

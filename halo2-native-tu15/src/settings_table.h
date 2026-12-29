@@ -2,8 +2,8 @@
 #ifndef H2_SETTINGS_TABLE_H
 #define H2_SETTINGS_TABLE_H
 
-enum { SU_TAB_DISPLAY, SU_TAB_GRAPHICS, SU_TAB_GAMEPLAY, SU_TAB_NETWORK, SU_TAB_AUDIO, SU_TAB_CONTROLS, SU_TAB_COUNT };
-enum { SU_SCALE, SU_FULLSCREEN, SU_VSYNC, SU_FRAME_RATE, SU_WIDESCREEN, SU_AA, SU_ANISOTROPY, SU_HIRES, SU_SMOOTH, SU_MOTION_BLUR, SU_DRAW_DISTANCE, SU_FOV, SU_CROSSHAIR, SU_BUTTON_PROMPTS, SU_LANGUAGE, SU_XLINKKAI, SU_PUBLIC_SERVER, SU_SYSLINK, SU_SPEAKERS, SU_REVERB, SU_VOL_MASTER, SU_VOL_MUSIC, SU_VOL_DIALOGUE, SU_VOL_EFFECTS, SU_VOL_AMBIENT, SU_MIC_MODE, SU_MIC_VOLUME, SU_MIC_AUTO, SU_MIC_NOISE, SU_MOUSE_AIM, SU_MOUSE_SENS, SU_MOUSE_INVERT, SU_CROUCH_TOGGLE, SU_ZOOM_HOLD, SU_VIBRATION, SU_GYRO_AIM, SU_GYRO_SENS, SU_GYRO_INVERT_X, SU_GYRO_INVERT_Y, SU_COUNT };
+enum { SU_TAB_DISPLAY, SU_TAB_GRAPHICS, SU_TAB_GAMEPLAY, SU_TAB_NETWORK, SU_TAB_AUDIO, SU_TAB_CONTROLLER, SU_TAB_CONTROLS, SU_TAB_COUNT };
+enum { SU_SCALE, SU_FULLSCREEN, SU_VSYNC, SU_FRAME_RATE, SU_WIDESCREEN, SU_AA, SU_ANISOTROPY, SU_HIRES, SU_SMOOTH, SU_MOTION_BLUR, SU_DRAW_DISTANCE, SU_FOV, SU_CROSSHAIR, SU_BUTTON_PROMPTS, SU_LANGUAGE, SU_XLINKKAI, SU_PUBLIC_SERVER, SU_SYSLINK, SU_SPEAKERS, SU_REVERB, SU_VOL_MASTER, SU_VOL_MUSIC, SU_VOL_DIALOGUE, SU_VOL_EFFECTS, SU_VOL_AMBIENT, SU_MIC_MODE, SU_MIC_VOLUME, SU_MIC_AUTO, SU_MIC_NOISE, SU_PAD_JUMP, SU_PAD_MELEE, SU_PAD_ACTION, SU_PAD_SWITCH, SU_PAD_GRENADE_TYPE, SU_PAD_LIGHT, SU_PAD_FIRE, SU_PAD_GRENADE, SU_PAD_CROUCH, SU_PAD_ZOOM, SU_PAD_SCORE, SU_PAD_PAUSE, SU_PAD_STICKS, SU_MOUSE_AIM, SU_MOUSE_SENS, SU_MOUSE_INVERT, SU_CROUCH_TOGGLE, SU_ZOOM_HOLD, SU_VIBRATION, SU_GYRO_AIM, SU_GYRO_SENS, SU_GYRO_INVERT_X, SU_GYRO_INVERT_Y, SU_COUNT };
 
 #endif
 
@@ -66,6 +66,32 @@ static const char *const su_txt_mic_auto[] = { "Off", "On" };
 static const int su_val_mic_auto[] = { 0, 1 };
 static const char *const su_txt_mic_noise[] = { "Off", "Low", "Medium", "High" };
 static const int su_val_mic_noise[] = { 0, 1, 2, 3 };
+static const char *const su_txt_pad_jump[] = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Left stick click", "Right stick click", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "BACK", "START" };
+static const int su_val_pad_jump[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+static const char *const su_txt_pad_melee[] = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Left stick click", "Right stick click", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "BACK", "START" };
+static const int su_val_pad_melee[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+static const char *const su_txt_pad_action[] = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Left stick click", "Right stick click", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "BACK", "START" };
+static const int su_val_pad_action[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+static const char *const su_txt_pad_switch[] = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Left stick click", "Right stick click", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "BACK", "START" };
+static const int su_val_pad_switch[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+static const char *const su_txt_pad_grenade_type[] = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Left stick click", "Right stick click", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "BACK", "START" };
+static const int su_val_pad_grenade_type[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+static const char *const su_txt_pad_light[] = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Left stick click", "Right stick click", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "BACK", "START" };
+static const int su_val_pad_light[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+static const char *const su_txt_pad_fire[] = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Left stick click", "Right stick click", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "BACK", "START" };
+static const int su_val_pad_fire[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+static const char *const su_txt_pad_grenade[] = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Left stick click", "Right stick click", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "BACK", "START" };
+static const int su_val_pad_grenade[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+static const char *const su_txt_pad_crouch[] = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Left stick click", "Right stick click", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "BACK", "START" };
+static const int su_val_pad_crouch[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+static const char *const su_txt_pad_zoom[] = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Left stick click", "Right stick click", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "BACK", "START" };
+static const int su_val_pad_zoom[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+static const char *const su_txt_pad_score[] = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Left stick click", "Right stick click", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "BACK", "START" };
+static const int su_val_pad_score[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+static const char *const su_txt_pad_pause[] = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Left stick click", "Right stick click", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "BACK", "START" };
+static const int su_val_pad_pause[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+static const char *const su_txt_pad_sticks[] = { "As in the profile", "Left moves, right looks", "Right moves, left looks" };
+static const int su_val_pad_sticks[] = { 0, 1, 2 };
 static const char *const su_txt_mouse_aim[] = { "Off", "On" };
 static const int su_val_mouse_aim[] = { 0, 1 };
 static const char *const su_txt_mouse_sens[] = { "25%", "50%", "75%", "100%", "125%", "150%", "200%", "250%", "300%", "400%", "500%" };
@@ -86,7 +112,7 @@ static const char *const su_txt_gyro_invert_x[] = { "Off", "On" };
 static const int su_val_gyro_invert_x[] = { 0, 1 };
 static const char *const su_txt_gyro_invert_y[] = { "Off", "On" };
 static const int su_val_gyro_invert_y[] = { 0, 1 };
-const char *const su_tab_name[SU_TAB_COUNT] = { "DISPLAY", "GRAPHICS", "GAMEPLAY", "NETWORK", "AUDIO", "CONTROLS" };
+const char *const su_tab_name[SU_TAB_COUNT] = { "DISPLAY", "GRAPHICS", "GAMEPLAY", "NETWORK", "AUDIO", "CONTROLLER", "CONTROLS" };
 const SuRow su_rows[SU_COUNT] = {
     { SU_TAB_DISPLAY, "Render scale", "display", "resolution_scale", 6, su_txt_scale, su_val_scale, 0, 0, 0,
       "Draws the game sharper. Native matches the window's size; higher needs a faster graphics card." },
@@ -146,6 +172,32 @@ const SuRow su_rows[SU_COUNT] = {
       "Brings a quiet or a loud voice to the same level by itself." },
     { SU_TAB_AUDIO, "Noise reduction", "audio", "mic_noise", 4, su_txt_mic_noise, su_val_mic_noise, 2, 0, 1,
       "Keeps fans, hum and other background noise out while you are not speaking. High needs a louder voice." },
+    { SU_TAB_CONTROLLER, "Jump", "pad", "jump", 16, su_txt_pad_jump, su_val_pad_jump, 0, 0, 1,
+      "The button that does this while you play. Changing one here replaces the profile's Button Layout. On PlayStation, A is Cross, B Circle, X Square and Y Triangle." },
+    { SU_TAB_CONTROLLER, "Melee attack", "pad", "melee", 16, su_txt_pad_melee, su_val_pad_melee, 1, 0, 1,
+      "The button that does this while you play. Changing one here replaces the profile's Button Layout. On PlayStation, A is Cross, B Circle, X Square and Y Triangle." },
+    { SU_TAB_CONTROLLER, "Reload / action", "pad", "action", 16, su_txt_pad_action, su_val_pad_action, 2, 0, 1,
+      "The button that does this while you play. Changing one here replaces the profile's Button Layout. On PlayStation, A is Cross, B Circle, X Square and Y Triangle." },
+    { SU_TAB_CONTROLLER, "Switch weapon", "pad", "switch", 16, su_txt_pad_switch, su_val_pad_switch, 3, 0, 1,
+      "The button that does this while you play. Changing one here replaces the profile's Button Layout. On PlayStation, A is Cross, B Circle, X Square and Y Triangle." },
+    { SU_TAB_CONTROLLER, "Switch grenade", "pad", "grenade_type", 16, su_txt_pad_grenade_type, su_val_pad_grenade_type, 4, 0, 1,
+      "The button that does this while you play. Changing one here replaces the profile's Button Layout. On PlayStation, A is Cross, B Circle, X Square and Y Triangle." },
+    { SU_TAB_CONTROLLER, "Flashlight", "pad", "light", 16, su_txt_pad_light, su_val_pad_light, 5, 0, 1,
+      "The button that does this while you play. Changing one here replaces the profile's Button Layout. On PlayStation, A is Cross, B Circle, X Square and Y Triangle." },
+    { SU_TAB_CONTROLLER, "Fire weapon", "pad", "fire", 16, su_txt_pad_fire, su_val_pad_fire, 7, 0, 1,
+      "The button that does this while you play. Changing one here replaces the profile's Button Layout. On PlayStation, A is Cross, B Circle, X Square and Y Triangle." },
+    { SU_TAB_CONTROLLER, "Grenade / left weapon", "pad", "grenade", 16, su_txt_pad_grenade, su_val_pad_grenade, 6, 0, 1,
+      "The button that does this while you play. Changing one here replaces the profile's Button Layout. On PlayStation, A is Cross, B Circle, X Square and Y Triangle." },
+    { SU_TAB_CONTROLLER, "Crouch", "pad", "crouch", 16, su_txt_pad_crouch, su_val_pad_crouch, 8, 0, 1,
+      "The button that does this while you play. Changing one here replaces the profile's Button Layout. On PlayStation, A is Cross, B Circle, X Square and Y Triangle." },
+    { SU_TAB_CONTROLLER, "Zoom", "pad", "zoom", 16, su_txt_pad_zoom, su_val_pad_zoom, 9, 0, 1,
+      "The button that does this while you play. Changing one here replaces the profile's Button Layout. On PlayStation, A is Cross, B Circle, X Square and Y Triangle." },
+    { SU_TAB_CONTROLLER, "Multiplayer score", "pad", "score", 16, su_txt_pad_score, su_val_pad_score, 14, 0, 1,
+      "The button that does this while you play. Changing one here replaces the profile's Button Layout. On PlayStation, A is Cross, B Circle, X Square and Y Triangle." },
+    { SU_TAB_CONTROLLER, "Pause", "pad", "pause", 16, su_txt_pad_pause, su_val_pad_pause, 15, 0, 1,
+      "The button that does this while you play. Changing one here replaces the profile's Button Layout. On PlayStation, A is Cross, B Circle, X Square and Y Triangle." },
+    { SU_TAB_CONTROLLER, "Thumbsticks", "pad", "sticks", 3, su_txt_pad_sticks, su_val_pad_sticks, 0, 0, 1,
+      "As in the profile follows Halo 2's own Thumbsticks setting. The other two set it here instead, for every controller." },
     { SU_TAB_CONTROLS, "Mouse aim (off in Xbox Live)", "input", "mouse_aim", 2, su_txt_mouse_aim, su_val_mouse_aim, 0, 0, 1,
       "The mouse turns the player. Off in Xbox Live and XLink Kai games (controller only there)." },
     { SU_TAB_CONTROLS, "Sensitivity", "input", "mouse_sens", 11, su_txt_mouse_sens, su_val_mouse_sens, 3, 0, 0,

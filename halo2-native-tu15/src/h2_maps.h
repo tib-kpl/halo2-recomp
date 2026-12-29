@@ -10,11 +10,14 @@ void h2_maps_frame(void);               /* game thread, about once a second */
 /* The question for the player, for the menu's yes/no box: 0 none, else its kind. title and msg are in the menu's
  * language. Answer it with h2_maps_answer; each is asked once per server and start. It goes away (0) when the lobby
  * ends unanswered (the match starts): the box closes then. */
-enum { H2_MAPS_ASK_NONE, H2_MAPS_ASK_DOWNLOAD, H2_MAPS_ASK_DISC };
+enum { H2_MAPS_ASK_NONE, H2_MAPS_ASK_DOWNLOAD /* not asked any more: community maps are fetched by themselves (1.2.7) */, H2_MAPS_ASK_DISC };
 int  h2_maps_ask(char *title, size_t tn, char *msg, size_t mn);
 void h2_maps_answer(int kind, int yes);
 /* A line for the screen (a download's progress, done, failed): 1 and the text when it changed since *seq. */
 int  h2_maps_note(int *seq, char *out, size_t n);
+
+/* the System Link list has opened: with the consoles' key no Recomp server answers this game, so say so there */
+void h2_maps_link_list(void);
 
 /* the server: the community packages it offers, for its web page */
 int  h2_maps_offered(void);
@@ -51,6 +54,8 @@ int  h2_vote_count(int *machines);
 int  h2_vote_result(unsigned rnd, int votes[H2_VOTE_MAX]);
 void h2_vote_tell(int winner);
 /* the server: the map that is set up is not on every machine: a game that lacks it tells its player how to add it */
+/* the server: is a player fetching this community map? -1: it isn't one, 0: no, 1: yes */
+int  h2_maps_activity(const char *leaf, uint32_t now);
 void h2_maps_need(const char *map, const char *leaf);
 /* the server: the playlist's maps, "leaf\0name\0" pairs (for players who lack them) */
 void h2_maps_playlist(const char *pairs, int bytes);

@@ -2,8 +2,8 @@
 <!-- The Android app (local experiment): SDL2's SDLActivity hosting libmain.so (android/app_android.c). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.halo2recomp.game"
-    android:versionCode="127"
-    android:versionName="1.2.7"
+    android:versionCode="129"
+    android:versionName="1.2.8"
     android:installLocation="auto">
 
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
@@ -28,6 +28,7 @@
 
     <application android:label="Halo 2"
         android:icon="@mipmap/ic_launcher"
+        android:banner="@drawable/banner"
         android:allowBackup="false"
         android:extractNativeLibs="true"
         android:hardwareAccelerated="true"
@@ -72,7 +73,30 @@
             android:screenOrientation="sensorLandscape"
             android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
-        <!-- The language restart (MainActivity.askRestart): its own process, so it outlives the game's -->
+        <!-- Content Download (the disc's Downloader.xbe, libdownloader.so): opened by the game, back to it at its end -->
+        <activity android:name="DownloadActivity"
+            android:label="Halo 2"
+            android:exported="false"
+            android:process=":download"
+            android:launchMode="singleInstance"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:preferMinimalPostProcessing="true" />
+        <!-- Xbox Live (SettingsMenu): the player's console identity and Insignia account, with the game closed -->
+        <activity android:name="IdentityActivity"
+            android:exported="false"
+            android:process=":identity"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+        <!-- The game run once by that page to fetch an account -->
+        <activity android:name="RecoverActivity"
+            android:exported="false"
+            android:process=":recover"
+            android:excludeFromRecents="true"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+        <!-- The way from one of these to another (MainActivity.goOn): its own process, so it outlives the game's -->
         <activity android:name="RestartActivity"
             android:exported="false"
             android:process=":restart"

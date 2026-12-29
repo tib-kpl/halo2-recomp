@@ -119,20 +119,18 @@ static DWORD WINAPI udp_thread(LPVOID p)
             struct sockaddr_in to = from;
             RsHeader h;
             int ok = 0;
-            char ip[32];
             DWORD t0 = GetTickCount();
             if (r.tick == s_last_hk || !h2_rs_host_take_hk(r.tick, &buf, &size)) continue;
             s_last_hk = r.tick;
             t = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-            inet_ntop(AF_INET, &from.sin_addr, ip, sizeof ip);
             to.sin_port = htons(RS_TCP_PORT);
             h.magic = RS_MAGIC_HK; h.seq = r.tick; h.slot = 0; h.size = size; h.sum = rs_sum(buf, size);
             if (t != INVALID_SOCKET && !connect(t, (struct sockaddr *)&to, sizeof to))
                 ok = send_all(t, &h, sizeof h) && send_all(t, buf, (int)size);
             if (t != INVALID_SOCKET) { shutdown(t, SD_SEND); closesocket(t); }
             if (!ok) s_last_hk = 0xFFFFFFFFu;   /* the next request tries again */
-            h2_rs_log("[COOP] physics copy: %s %u bytes to %s for update %u in %lu ms\n", ok ? "sent" : "FAILED to send",
-                      size, ip, r.tick, (unsigned long)(GetTickCount() - t0));
+            h2_rs_log("[COOP] physics copy: %s %u bytes for update %u in %lu ms\n", ok ? "sent" : "FAILED to send",
+                      size, r.tick, (unsigned long)(GetTickCount() - t0));
             free(buf);
             continue;
         }
@@ -145,16 +143,14 @@ static DWORD WINAPI udp_thread(LPVOID p)
             struct sockaddr_in to = from;
             RsHeader h;
             int ok = 0;
-            char ip[32];
             DWORD t0 = GetTickCount();
-            inet_ntop(AF_INET, &from.sin_addr, ip, sizeof ip);
             to.sin_port = htons(RS_TCP_PORT);
             h.magic = RS_MAGIC; h.seq = r.seq; h.slot = slot; h.size = size; h.sum = rs_sum(buf, size);
             if (t != INVALID_SOCKET && !connect(t, (struct sockaddr *)&to, sizeof to))
                 ok = send_all(t, &h, sizeof h) && send_all(t, buf, (int)size);
             if (t != INVALID_SOCKET) { shutdown(t, SD_SEND); closesocket(t); }
-            h2_rs_log("[COOP] resync: %s checkpoint slot %u (%u bytes) to %s for request %u in %lu ms\n",
-                      ok ? "sent" : "FAILED to send", slot, size, ip, r.seq, (unsigned long)(GetTickCount() - t0));
+            h2_rs_log("[COOP] resync: %s checkpoint slot %u (%u bytes) for request %u in %lu ms\n",
+                      ok ? "sent" : "FAILED to send", slot, size, r.seq, (unsigned long)(GetTickCount() - t0));
             free(buf);
             h2_rs_host_sent(r.seq, ok);
         }

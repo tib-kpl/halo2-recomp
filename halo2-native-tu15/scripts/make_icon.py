@@ -5,9 +5,10 @@
 The same icon is on every exe (res/*.rc), Setup, its shortcuts and the wizard (scripts/build_installer.py)."""
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 RES = Path(__file__).resolve().parent.parent / 'res'
+BANNER = RES.parent / 'android' / 'app' / 'res' / 'drawable-xhdpi' / 'banner.png'     # Android TV's home screen
 N = 1024
 K = N / 112.0
 
@@ -34,13 +35,25 @@ def draw():
     return img
 
 
+def banner(icon):
+    img = Image.new('RGB', (1280, 720), '#1d2418')
+    mark = icon.resize((560, 560), Image.LANCZOS)
+    img.paste(mark, (40, 80), mark)
+    d = ImageDraw.Draw(img)
+    d.text((620, 220), 'HALO 2', font=ImageFont.truetype('arialbd.ttf', 160), fill='#f4cf6a')
+    d.text((626, 400), 'RECOMP', font=ImageFont.truetype('arialbd.ttf', 100), fill='#c9d3b0')
+    return img.resize((320, 180), Image.LANCZOS)
+
+
 def main():
     img = draw()
     sizes = [256, 128, 64, 48, 32, 24, 16]
     icons = [img.resize((s, s), Image.LANCZOS) for s in sizes]
     icons[0].save(RES / 'halo2.ico', format='ICO', sizes=[(s, s) for s in sizes], append_images=icons[1:])
     img.resize((512, 512), Image.LANCZOS).save(RES / 'halo2.png')
-    print('wrote', RES / 'halo2.ico', RES / 'halo2.png')
+    BANNER.parent.mkdir(parents=True, exist_ok=True)
+    banner(img).save(BANNER)
+    print('wrote', RES / 'halo2.ico', RES / 'halo2.png', BANNER)
 
 
 if __name__ == '__main__':

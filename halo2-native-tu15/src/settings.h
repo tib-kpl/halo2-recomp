@@ -3,6 +3,7 @@
 #define HALO2_SETTINGS_H
 
 #include <stddef.h>
+#include "h2_padmap.h"
 
 typedef struct Halo2Settings {
     int resolution_scale; /* 0 = Native, 1..5 */
@@ -20,6 +21,7 @@ typedef struct Halo2Settings {
     int gyro_aim;         /* gyro aiming (h2_gyro.c, issue #56): 0 off (default), 1 always, 2 while zoomed; off in Xbox Live */
     int gyro_sens;        /* percent, 10..500 */
     int gyro_invert_x, gyro_invert_y;   /* 0/1 */
+    int pad[H2P_COUNT];   /* the controller's buttons in play and its sticks (h2_padmap.h, in its order); live; [pad] */
     int vibration;        /* 0/1: controller rumble (input/vibration; xinput_device.c xbox_input_rumble_off) */
     int frame_rate;       /* 0 Auto (60, or 30 when the PC can't hold 60), 1 60 fps, 2 30 fps; live */
     int smooth_motion;    /* 0/1: smooth motion, the in-between frames for the game's 30 Hz updates (h2_interp.c); default on; live */

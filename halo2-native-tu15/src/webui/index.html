@@ -108,7 +108,7 @@ td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
   <section class="card">
     <h2>Server</h2>
     <div class="row"><label title="The name players see in the System Link game list (the server's own profile). Up to 15 characters.">Server name <input id="sName" type="text" maxlength="15" style="width:170px"></label><span id="sNameNow" class="muted"></span></div>
-    <div class="row"><label title="Each bot's name in the game (up to 15 characters). Empty: the bot keeps the name it has.">Bot 1 <input id="sBot1" type="text" maxlength="15" style="width:130px"></label><label>Bot 2 <input id="sBot2" type="text" maxlength="15" style="width:130px"></label><label>Bot 3 <input id="sBot3" type="text" maxlength="15" style="width:130px"></label><label title="With 4 bots the server's own player is the 4th bot, so it plays under the server's name.">Bot 4 <input id="sBot4" type="text" disabled style="width:130px"></label></div>
+    <div class="row"><label title="Each bot's name in the game (up to 15 characters). Empty: the bot keeps the name it has.">Bot 1 <input id="sBot1" type="text" maxlength="15" style="width:130px"></label><label>Bot 2 <input id="sBot2" type="text" maxlength="15" style="width:130px"></label><label>Bot 3 <input id="sBot3" type="text" maxlength="15" style="width:130px"></label><label title="With 4 bots the server's own player is the 4th bot, and it has one of the bots' built-in names.">Bot 4 <input id="sBot4" type="text" disabled style="width:130px"></label></div>
     <div class="muted" style="margin:-2px 0 6px">Names are used when the server starts next.</div>
     <div class="row"><label>Players needed besides the server <input id="sMin" type="number" min="1" max="15"></label></div>
     <div class="row"><label>Wait once enough have joined (s) <input id="sDelay" type="number" min="0" max="600"></label></div>
@@ -709,12 +709,12 @@ function renderRest() {
     $("sMin").value = S.min_players; $("sDelay").value = S.start_delay; $("sCount").value = S.countdown; $("sBots").value = S.bots; $("sBotLimit").value = S.bot_limit; $("sHost").value = S.host;
     $("sName").value = S.name || ""; ["sBot1", "sBot2", "sBot3"].forEach((id, i) => $(id).value = (S.bot_names || [])[i] || "");
   }
-  $("sBot4").value = S.name || ""; $("sBot4").placeholder = "server's name";
+  $("sBot4").value = S.name_bot ? S.name_now || "" : ""; $("sBot4").placeholder = "a built-in name";
   $("sShuffle").checked = !!S.shuffle;
   if (document.activeElement !== $("sVote")) $("sVote").value = S.vote;
   renderVote();
   $("qrHint2").textContent = S.tray ? " To sign in a phone without the password, scan the tray icon's QR Code." : "";
-  $("sNameNow").textContent = S.name_now && S.name && S.name_now.toLowerCase() !== S.name.toLowerCase() ? "playing as " + S.name_now + " until the next start" : "";
+  $("sNameNow").textContent = S.name_now && S.name && S.name_now.toLowerCase() !== S.name.toLowerCase() ? (S.name_bot ? "the server's own bot plays as " + S.name_now : "playing as " + S.name_now + " until the next start") : "";
   // the playlist is redrawn only while nobody is editing it (a redraw would take the focus away)
   const fresh = JSON.stringify([S.playlist, S.entry, S.after, S.now]);
   if (!plDirty && fresh !== renderState.last && $("modal").style.display !== "block") {

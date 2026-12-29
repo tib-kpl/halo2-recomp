@@ -23,14 +23,14 @@ Linux (including the Steam Deck) and Android, built on the xboxrecomp toolkit. T
 code is lifted to C, and a reimplemented Xbox kernel, NV2A GPU (Direct3D 11 on Windows, Vulkan
 on Linux and Android), APU and USB stack run it.
 
-**Version 1.2.6** is out, from
+**Version 1.2.8** is out, from
 [Releases](https://github.com/dalves408/halo2-recomp/releases/latest):
 
 | Platform | Download |
 | --- | --- |
-| Windows | `Halo2-Recomp-Setup-1.2.6.exe` (installer) or `Halo2-Recomp-v1.2.6-Windows-x64.zip` (unpack and play), or RecompLauncher / Decomp Buddy (badges above) |
-| Linux, Steam Deck | `Halo2-Recomp-1.2.6-x86_64.AppImage` ([below](#linux-and-steam-deck)) |
-| Android | `Halo2-Recomp-1.2.6-Android-arm64.apk` ([below](#android)) |
+| Windows | `Halo2-Recomp-Setup-1.2.8.exe` (installer) or `Halo2-Recomp-v1.2.8-Windows-x64.zip` (unpack and play), or RecompLauncher / Decomp Buddy (badges above) |
+| Linux, Steam Deck | `Halo2-Recomp-1.2.8-x86_64.AppImage` ([below](#linux-and-steam-deck)) |
+| Android | `Halo2-Recomp-1.2.8-Android-arm64.apk` ([below](#android)) |
 | Dedicated server | Windows: `h2server.exe` in the game; Linux and Raspberry Pi AppImages, Docker and Unraid ([below](#dedicated-server)) |
 
 The optional
@@ -95,7 +95,7 @@ difference between the disc's executables and the update's.
 
 ## Linux and Steam Deck
 
-`Halo2-Recomp-1.2.6-x86_64.AppImage` is Setup and the game in one file (64-bit Linux with
+`Halo2-Recomp-1.2.8-x86_64.AppImage` is Setup and the game in one file (64-bit Linux with
 Vulkan; from 1.2.2). Make it executable (`chmod +x`, or Properties > Permissions) and start it.
 
 - **Setup window:** it sets the game up from your Halo 2 disc image (and the Map Pack disc image,
@@ -127,20 +127,24 @@ Vulkan; from 1.2.2). Make it executable (`chmod +x`, or Properties > Permissions
 
 ## Android
 
-`Halo2-Recomp-1.2.6-Android-arm64.apk`, for 64-bit Android with Vulkan (from 1.2.2). A controller
+`Halo2-Recomp-1.2.8-Android-arm64.apk`, for 64-bit Android with Vulkan (from 1.2.2). A controller
 is recommended; on-screen touch controls are there too (a Fire button, or double tap as a setting).
 
 - **First start:** choose your Halo 2 disc image, and the Map Pack disc image if you have it (put
   them in Downloads). The game is set up on the device, or on a removable SD card where the game
   files are.
-- **Settings:** **Back**, or **Back + Start** on a controller: resolution, 60 fps, the FPS
-  display, the hi-res texture pack (installed from the menu) and a **Server address** for System
+- **Settings:** **Back**, or **Back + Start** on a controller: resolution, 60 fps,
+  the hi-res texture pack (installed from the menu) and a **Server address** for System
   Link over the internet or a VPN.
 - System Link plays with the PC builds and the dedicated server.
 
 - **Frame rate** (from 1.2.5): Auto plays at 60 fps and changes to 30 on a device that cannot hold it. Auto never
   makes the picture less sharp than the Xbox's for it; 60 fps, chosen by hand, may. **Resolution** > Match display is
   the sharpest.
+- **Maps after the install** (from 1.2.7): **Game > Add maps** takes the Map Pack disc, the Halo 2 for Windows Vista
+  disc, a maps ZIP or a folder.
+- **Xbox Live and Content Download** (from 1.2.8): **Online > Xbox Live** in the settings loads your own console's
+  identity and Insignia account ([below](#xbox-live-insignia)).
 - **Android version:** 11 or later (13 before 1.2.5).
 
 <img src="docs/screenshots/android-touch.png" alt="Android: the title screen with the on-screen touch controls" width="60%">
@@ -338,6 +342,12 @@ Turn on **Mouse aim** in the F1 menu, or in `config.exe` (CONTROLS).
   in F1 (applied at once) or in Config.exe.
 - **Keys:** `keymap.ini` has Halo 2 for Windows' layout. The player's copy, with any changes,
   is `data\keymap.ini` (`SaveData\keymap.ini` in a development tree).
+  Each key does what the CONTROLS page says, whatever Thumbsticks and Button Layout the
+  Halo 2 profile has. **Clear All** empties the page to set every key yourself; the menus
+  keep working with the arrows, Enter, Space and Backspace.
+- **Controller buttons:** the CONTROLLER page (**Buttons** on Android) sets the button of each
+  action and which stick moves. It counts in play only: the menus keep A and B. Left at the
+  defaults, the profile's own layouts apply.
 - **Controller only on Xbox Live:** sign-in is never blocked. The mouse turns itself off
   (aim, buttons, menu clicks, the captured pointer) when the player picks XBOX LIVE in the
   main menu, and back on with Campaign, Split Screen or System Link.
@@ -361,17 +371,31 @@ monitor's shape), 16:9 or 16:10. It takes effect at the next start.
   vertices' position on the 640-wide screen: one in the left third moves out to the left
   edge, one in the right third to the right edge, the rest stay centred.
 - Halo 2's own Xbox widescreen mode is not used: it is anamorphic and stretches the HUD.
-- **Xbox Live is played at 4:3, stretched across the screen (anamorphic),** so no one sees
-  more at the sides than players on a 4:3 TV. It switches when the player picks XBOX LIVE
-  in the main menu, and back to full widescreen with Campaign, Split Screen or System Link.
+- **Xbox Live is played at 16:9 at most,** what an Xbox in its widescreen mode shows, so no one
+  sees more at the sides than a console player can. A wider picture (21:9) shows its middle 16:9,
+  with bars at the sides. It switches when the player picks XBOX LIVE
+  in the main menu, and back to the full view with Campaign, Split Screen or System Link.
   An Xbox Live match's traffic also switches it, for games joined from an invite (not in
   the first minute after sign-in, whose traffic to Insignia looks like a match).
 - **A System Link game over XLink Kai is played the same way** (see XLink Kai below).
 - `RECOMP_VIDEO_WIDESCREEN=0` forces 4:3 everywhere.
 
+## Voice chat
+
+From 1.2.7, on Windows, Linux and Android, for Halo 2's own multiplayer voice. The game sees an
+Xbox Communicator in player 1's controller, and your microphone and speakers stand behind it.
+
+- **The microphone is off by default.** Turn it on under **AUDIO** in the settings (**Push to
+  talk** or **Always on**), or with **M**. Android asks for the microphone only then.
+- **Push to talk:** hold **V**, **White** on a controller, or **TALK** on the touch screen. In a
+  team game White talks to your whole team. M and V can be changed under CONTROLS.
+- Microphone volume, automatic level and noise reduction are on the same AUDIO page.
+- In the lobby everyone hears you; in a match, the players near you do, as on the Xbox.
+
 ## Xbox Live (Insignia)
 
-Xbox Live needs the identity of a console you own. Open `config.exe` (Start menu: Halo 2
+Xbox Live needs the identity of a console you own. On Linux, load it in **Halo 2 Settings**; on Android (from
+1.2.8), in the settings under **Online > Xbox Live**. The steps are the same as on Windows: open `config.exe` (Start menu: Halo 2
 Recomp Settings), **XBOX LIVE** tab (from 1.1.8; up to 1.1.7 this was the separate Insignia
 Setup program). Built from `native/config/identity.c`; the same steps also run without a
 window: `config.exe --eeprom FILE --bios FILE --mcpx FILE [--hdd-key HEX | --hddinfo FILE]
@@ -399,7 +423,7 @@ copies off.
 - **Account recovery:** it runs through the game's own Xbox Live library. The recovery
   number goes to the game over a pipe and is never written anywhere.
 - **Downloadable content:** the in-game content downloader installs the map packs from
-  Insignia.
+  Insignia. On Linux and Android from 1.2.8.
 - **30 fps in matches only:** Xbox Live matches run at 30 fps, one frame per simulation
   tick, because 60 fps jitters against the 30 Hz network game. The game is back at 60 fps
   10 seconds after a match ends. Being signed in alone, System Link and the campaign stay
@@ -480,10 +504,20 @@ playlist. Players join it from **System Link** like any game, including xemu, Xb
   `min_players`, `start_delay`, `countdown`, `shuffle`, `bots` (0-3 bots that fill the lobby
   and leave to make room, up to `bot_limit`) and a `[playlist]` of
   `<n>=<game type> | <map> [| score=N] [| time=M]` lines.
+- **Map vote** (from 1.2.7): after a match the players choose the next map from three cards. `vote` is the
+  seconds to vote (0 turns it off) and `vote_from` what is offered; both are on the web page too.
 - A web page (`[web]` `port`, default 8080) shows the lobby and players, edits the playlist,
   kicks or bans players and restarts the server. With no password set yet, the first visit
   from your own network asks you to create one. A device signs in once and stays signed in.
 - The server and a game copy can run on the same PC and play together (from 1.2.2).
+- **Community maps:** a server can pass on maps made by the community. Put each map's package in its
+  own folder in `community_maps`, beside `server.ini` (`ContentMeta.xbx`, `ContentImage.xbx`, `patch_v3.lvl` and the
+  `.map`, package id 00C00000 to 00CFFFFF), with a `community.ini` that names its `title`, `author`
+  and `permission` (how the author agreed). Add the map to the playlist and restart the server; no
+  new release is needed. From 1.2.7, a player who lacks the selected map downloads it by itself and
+  the server waits for them: up to 5 minutes, or 20 seconds when nothing is being downloaded. A
+  download carries on when the player leaves the lobby. Both sides need 1.2.7 for this.
+  Microsoft's own maps are never passed on: players get those from Insignia or their own discs.
 
 ### Raspberry Pi LCD screen (optional)
 
@@ -579,7 +613,7 @@ nothing while XLink Kai is not running. Friends on the same network who both use
 still see each other once.
 
 A game over XLink Kai can have Xbox consoles and xemu in it, so it is played by Xbox Live's
-rules: the 4:3 view stretched across the screen (no wider view), the game's own field of
+rules: a 16:9 view at most, the game's own field of
 view (the FOV setting waits), and no mouse aim (controller or keyboard). They apply while
 XLink Kai shows **On: connected** and another XLink Kai player is in your game or lobby,
 and lift 10 seconds after that ends.

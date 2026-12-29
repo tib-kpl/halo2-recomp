@@ -28,6 +28,11 @@
  * Merging is also the better rule. A real pad keeps working -- its
  * buttons are already in pState and the keyboard only adds to them --
  * and there is no special case left to get wrong. */
+/* A game's own button maps, set by it when it has any: the controller's state before the keyboard and an on-screen pad
+ * are merged in, and the keyboard's state. */
+void (*xbox_input_pad_map)(DWORD port, XBOX_INPUT_STATE *s);
+void (*xbox_input_key_map)(XBOX_INPUT_STATE *s);
+
 static void keyboard_merge(XBOX_INPUT_STATE *pState)
 {
     XBOX_INPUT_STATE kb;
@@ -35,6 +40,7 @@ static void keyboard_merge(XBOX_INPUT_STATE *pState)
 
     if (!xbox_InputKeyboardPoll(&kb))
         return;
+    if (xbox_input_key_map) xbox_input_key_map(&kb);
     pState->Gamepad.wButtons |= kb.Gamepad.wButtons;
     for (i = 0; i < 8; i++)
         if (kb.Gamepad.bAnalogButtons[i] > pState->Gamepad.bAnalogButtons[i])
@@ -392,8 +398,10 @@ static DWORD input_get_live(DWORD dwPort, XBOX_INPUT_STATE *pState)
             keyboard_merge(pState);
             return ERROR_SUCCESS;
         }
-        if (dwPort == 0 && xbox_InputKeyboardPoll(pState))
+        if (dwPort == 0 && xbox_InputKeyboardPoll(pState)) {
+            if (xbox_input_key_map) xbox_input_key_map(pState);
             return ERROR_SUCCESS;
+        }
         return ERROR_DEVICE_NOT_CONNECTED;
     }
 
@@ -440,6 +448,7 @@ static DWORD input_get_live(DWORD dwPort, XBOX_INPUT_STATE *pState)
         (SHORT)(-1 - SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTY));
     SDL_UnlockJoysticks();
 
+    if (xbox_input_pad_map) xbox_input_pad_map(dwPort, pState);
     if (dwPort == 0) {
         keyboard_merge(pState);
         touch_merge(pState);

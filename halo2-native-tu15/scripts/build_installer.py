@@ -203,6 +203,10 @@ def main():
     for name in ('default.xbe.tu15.h2p', 'downloader.xbe.tu15.h2p'):
         if (INSTALLER / 'patches' / name).read_bytes() not in importer:
             sys.exit(f'halo2_import.exe does not hold {name}: configure and build it again')
+    if (b'h2: built without the public servers' in (BUILD / 'halo2_recomp.exe').read_bytes()
+            and os.environ.get('H2_NO_PUBLIC_SERVERS') != '1'):
+        sys.exit('halo2_recomp.exe has no public server list (private/h2_public_servers_private.h was missing when it was '
+                 'built). Set H2_NO_PUBLIC_SERVERS=1 to package it all the same.')
     keep_symbols(args.version)
     wizard_images()
     OUTPUT.mkdir(exist_ok=True)

@@ -1194,6 +1194,7 @@ NTSTATUS __stdcall xbox_NtQueryDirectoryFile(
 {
     DIR_CONTEXT* ctx;
     PXBOX_FILE_DIRECTORY_INFORMATION entry;
+    NTSTATUS none;
     (void)Event; (void)ApcRoutine; (void)ApcContext;
 
     if (!IoStatusBlock || !FileInformation)
@@ -1208,6 +1209,10 @@ NTSTATUS __stdcall xbox_NtQueryDirectoryFile(
     if (!ctx)
         return STATUS_INSUFFICIENT_RESOURCES;
 
+    /* A search that finds nothing at all is "no such file", as on the console;
+     * "no more files" only ends one that found something. Halo 2 takes any
+     * other answer from an empty $C folder as damaged downloaded content. */
+    none = (RestartScan || !ctx->first_done) ? STATUS_NO_SUCH_FILE : STATUS_NO_MORE_FILES;
     if (RestartScan || !ctx->first_done) {
         if (ctx->find_handle && ctx->find_handle != INVALID_HANDLE_VALUE) {
             FindClose(ctx->find_handle);
@@ -1236,8 +1241,8 @@ NTSTATUS __stdcall xbox_NtQueryDirectoryFile(
         ctx->find_handle = FindFirstFileW(search_path, &ctx->find_data);
         if (ctx->find_handle == INVALID_HANDLE_VALUE) {
             ctx->find_handle = NULL;
-            IoStatusBlock->Status = STATUS_NO_MORE_FILES;
-            return STATUS_NO_MORE_FILES;
+            IoStatusBlock->Status = none;
+            return none;
         }
         ctx->first_done = TRUE;
     } else {
@@ -1245,8 +1250,8 @@ NTSTATUS __stdcall xbox_NtQueryDirectoryFile(
             FindClose(ctx->find_handle);
             ctx->find_handle = NULL;
             ctx->file_handle = NULL;
-            IoStatusBlock->Status = STATUS_NO_MORE_FILES;
-            return STATUS_NO_MORE_FILES;
+            IoStatusBlock->Status = none;
+            return none;
         }
     }
 
@@ -1257,8 +1262,8 @@ NTSTATUS __stdcall xbox_NtQueryDirectoryFile(
             FindClose(ctx->find_handle);
             ctx->find_handle = NULL;
             ctx->file_handle = NULL;
-            IoStatusBlock->Status = STATUS_NO_MORE_FILES;
-            return STATUS_NO_MORE_FILES;
+            IoStatusBlock->Status = none;
+            return none;
         }
     }
 
@@ -2467,6 +2472,9 @@ NTSTATUS __stdcall xbox_NtQueryDirectoryFile(
         ctx->dir = NULL;
     }
 
+    /* Nothing found at all is "no such file", as on the console (see the
+     * Win32 version). */
+    NTSTATUS none = (RestartScan || ctx->dir == NULL) ? STATUS_NO_SUCH_FILE : STATUS_NO_MORE_FILES;
     if (RestartScan || ctx->dir == NULL) {
         dir_ctx_free(ctx);
         const char* dpath = w32_handle_path(FileHandle);
@@ -2475,8 +2483,8 @@ NTSTATUS __stdcall xbox_NtQueryDirectoryFile(
         if (ctx->n < 0) { ctx->dir = NULL; ctx->n = 0; }
         if (!ctx->dir) {
             LeaveCriticalSection(&s_dir_cs);
-            IoStatusBlock->Status = STATUS_NO_MORE_FILES;
-            return STATUS_NO_MORE_FILES;
+            IoStatusBlock->Status = none;
+            return none;
         }
         if (FileName && FileName->Buffer && FileName->Length > 0) {
             USHORT n = FileName->Length;
@@ -2498,8 +2506,8 @@ NTSTATUS __stdcall xbox_NtQueryDirectoryFile(
             dir_ctx_free(ctx);
             ctx->handle = NULL;
             LeaveCriticalSection(&s_dir_cs);
-            IoStatusBlock->Status = STATUS_NO_MORE_FILES;
-            return STATUS_NO_MORE_FILES;
+            IoStatusBlock->Status = none;
+            return none;
         }
         if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
             continue;

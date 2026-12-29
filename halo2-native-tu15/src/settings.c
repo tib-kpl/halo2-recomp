@@ -93,6 +93,7 @@ void halo2_settings_defaults(Halo2Settings *s)
     s->gyro_aim = 0;
     s->gyro_sens = 100;
     s->gyro_invert_x = s->gyro_invert_y = 0;
+    { static const int d[H2P_COUNT] = H2P_DEFAULTS; memcpy(s->pad, d, sizeof s->pad); }
     s->crouch_toggle = 0;
     s->zoom_hold = 0;
     s->frame_rate = 0;     /* Auto */
@@ -136,8 +137,19 @@ static void mic_clamp(Halo2Settings *s)
     s->mic_auto = s->mic_auto ? 1 : 0;
     if (s->mic_noise < 0 || s->mic_noise > 3) s->mic_noise = 2;
 }
+/* the controller's buttons (h2_padmap.h's order); an unknown value: its default */
+static const char *const PAD_KEY[H2P_COUNT] = { "jump", "melee", "action", "switch", "grenade_type", "light", "fire", "grenade",
+                                                "crouch", "zoom", "score", "pause", "sticks" };
+static void pad_clamp(Halo2Settings *s)
+{
+    static const int d[H2P_COUNT] = H2P_DEFAULTS;
+    int i;
+    for (i = 0; i < H2P_COUNT; i++)
+        if (s->pad[i] < 0 || s->pad[i] >= (i == H2P_STICKS ? 3 : H2P_NBUTTON)) s->pad[i] = d[i];
+}
 static void view_settings(const Halo2Settings *s)
 {
+    h2_padmap_apply(s->pad);
     xbox_mic_set(s->mic_mode, s->mic_volume, s->mic_auto, s->mic_noise, 1);
     static int s_audio_started;
     h2_audio_apply(s, !s_audio_started);      /* the first call is the start: the game's speaker setting */
@@ -224,6 +236,12 @@ int halo2_settings_load(Halo2Settings *s)
     s->gyro_sens = clamp_sens(cfg_get_input("gyro_sens", 100, path));
     s->gyro_invert_x = cfg_get_input("gyro_invert_x", 0, path) != 0;
     s->gyro_invert_y = cfg_get_input("gyro_invert_y", 0, path) != 0;
+    {
+        static const int d[H2P_COUNT] = H2P_DEFAULTS;
+        int i;
+        for (i = 0; i < H2P_COUNT; i++) s->pad[i] = (int)GetPrivateProfileIntA("pad", PAD_KEY[i], d[i], path);
+        pad_clamp(s);
+    }
     s->crouch_toggle = cfg_get_input("crouch_toggle", 0, path) != 0;
     s->zoom_hold = cfg_get_input("zoom_hold", 0, path) != 0;
     s->frame_rate = cfg_get("frame_rate", 0, path);
@@ -305,6 +323,7 @@ int halo2_settings_save(const Halo2Settings *s)
     cfg_put_in("input", "gyro_sens", clamp_sens(s->gyro_sens), path);
     cfg_put_in("input", "gyro_invert_x", s->gyro_invert_x ? 1 : 0, path);
     cfg_put_in("input", "gyro_invert_y", s->gyro_invert_y ? 1 : 0, path);
+    { int i; for (i = 0; i < H2P_COUNT; i++) cfg_put_in("pad", PAD_KEY[i], s->pad[i], path); }
     cfg_put_in("input", "crouch_toggle", s->crouch_toggle ? 1 : 0, path);
     cfg_put_in("input", "zoom_hold", s->zoom_hold ? 1 : 0, path);
     cfg_put_in("audio", "master", clamp_vol(s->vol_master), path);
@@ -641,6 +660,7 @@ int halo2_settings_apply(const Halo2Settings *s, int save)
     t.gyro_invert_x = t.gyro_invert_x ? 1 : 0;
     t.gyro_invert_y = t.gyro_invert_y ? 1 : 0;
     t.crouch_toggle = t.crouch_toggle ? 1 : 0;
+    pad_clamp(&t);
     t.zoom_hold = t.zoom_hold ? 1 : 0;
     if (t.frame_rate < 0 || t.frame_rate > 2) t.frame_rate = 0;
     t.smooth_motion = t.smooth_motion ? 1 : 0;

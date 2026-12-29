@@ -72,6 +72,7 @@ int  kb_bind(KbMap *m, int action, int slot, const char *name);
  * grenade key)? */
 int  kb_may_share(int a, int b);
 void kb_clear(KbMap *m, int action, int slot);
+void kb_clear_all(KbMap *m);                         /* no key on any action */
 
 /* Windows virtual-key code (with the left/right side for Shift, Ctrl and Alt,
  * and the wheel as 0x0E up / 0x0F down) to a key map name, or NULL for a key

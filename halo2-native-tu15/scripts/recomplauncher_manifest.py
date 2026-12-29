@@ -97,7 +97,7 @@ def manifest():
         # Windows: the ZIP's program. Linux: the AppImage (the launcher unpacks it and starts its AppRun, which plays
         # from {install}/game_files; an .AppImage entry is rebound to the downloaded file's real name). The AppImage
         # carries this same file at its root (linux-game/appimage/build_appimage.sh).
-        'start': {'program': ['halo2_recomp.exe', LINUX_APPIMAGE]},
+        'start': {'program': ['halo2_recomp.exe', LINUX_APPIMAGE], 'opens': 'game'},
         # The game files are the same for every release, so the step run after an update finds them in place
         # ("progress 1 Already built") and needs no disc: keeps_copy leaves --game= out when no copy is picked, and
         # halo2_import then only checks game_files (its .halo2-prepared stamp, written last).
@@ -142,19 +142,10 @@ def manifest():
             {'id': 'open-downloads', 'label': 'Open the downloaded content folder', 'open': 'downloads',
              'help': 'Map packs and other content the game downloaded from Xbox Live (Insignia).'},
         ],
-        'exit_codes': {
-            '2': 'The disc image or folder could not be found (or the game files need your disc again).',
-            '3': 'That file is not an Xbox disc image.',
-            '4': 'That is not a supported Halo 2 disc (USA, Europe; Spain; Germany).',
-            '5': 'The disc image is damaged or incomplete.',
-            '6': 'The game files could not be written to the install folder.',
-            '7': "Title update 1.5 could not be made from your disc's files: the disc image may be damaged.",
-            '8': 'That is not the Halo 2 Multiplayer Map Pack disc, or it could not be read. Pick it again, or '
-                 'leave the Map Pack disc empty.',
-            '9': 'The Map Pack disc image is damaged or incomplete.',
-        },
         'looks': {'graphics': 'd3d11', 'lines': 480},
-        'system': {'windows': {'version': '10', 'graphics': {'d3d11': '11_0'}}},
+        'system': {'windows': {'version': '10', 'graphics': {'d3d11': '11_0'}},
+                   # built on Ubuntu 22.04 (jammy_build.sh); the Vulkan renderer runs from 1.1 (src/gpu/vk/vk_core.c)
+                   'linux': {'glibc': '2.35', 'graphics': {'vulkan': '1.1'}}},
     }
 
 

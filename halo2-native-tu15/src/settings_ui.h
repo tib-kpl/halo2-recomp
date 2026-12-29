@@ -9,6 +9,7 @@
 #define H2_SETTINGS_UI_H
 
 #include "settings_table.h"
+#include "h2_padmap.h"
 
 typedef struct {
     int tab;                         /* SU_TAB_* */
@@ -34,6 +35,9 @@ const char *su_text(int id, int ix);
  * (h2_voices.h; root: the install folder, NULL the working folder). */
 const char *su_help(int id, int ix, const char *root);
 int su_step(int id, int ix, int dir);
+/* A controller button row whose button has another action too: a line saying which (translated); NULL when not.
+ * v: the CONTROLLER rows' values (h2_padmap.h). */
+const char *su_pad_note(int id, const int v[H2P_COUNT]);
 /* The index for a value settings.ini holds: the exact one, or the nearest below. */
 int su_index_of(int id, int value);
 

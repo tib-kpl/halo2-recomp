@@ -57,7 +57,22 @@ public class SetupActivity extends Activity {
         return false;
     }
 
+    /* Content Download or the Xbox Live page is open: the game is closed meanwhile, so the icon goes back to it */
+    private boolean backToOther() {
+        android.app.ActivityManager m = getSystemService(android.app.ActivityManager.class);
+        java.util.List<android.app.ActivityManager.RunningAppProcessInfo> all = m.getRunningAppProcesses();
+        for (android.app.ActivityManager.RunningAppProcessInfo p : all != null ? all : new java.util.ArrayList<android.app.ActivityManager.RunningAppProcessInfo>())
+            for (String[] o : new String[][] { { ":download", DownloadActivity.class.getName() }, { ":identity", IdentityActivity.class.getName() } })
+                if (p.processName.endsWith(o[0]))
+                    for (android.app.ActivityManager.AppTask t : m.getAppTasks()) {
+                        android.content.ComponentName b = t.getTaskInfo().baseActivity;
+                        if (b != null && b.getClassName().equals(o[1])) { t.moveToFront(); return true; }
+                    }
+        return false;
+    }
+
     private void startGame() {
+        if (backToOther()) { finish(); return; }
         Intent i = new Intent(this, MainActivity.class);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         startActivity(i);

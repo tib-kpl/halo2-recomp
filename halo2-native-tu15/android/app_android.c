@@ -20,6 +20,8 @@
 #include <unistd.h>
 #include <SDL.h>
 #include <SDL_syswm.h>
+#include <jni.h>
+#include <strings.h>
 #include <stdint.h>
 
 /* Hooks the generated code (H2_RECOMP_DIR, the main work tree's gen/) may call before this tree's sources define
@@ -198,6 +200,43 @@ static void asset_out(const char *from, const char *ext, const char *to)
     SDL_RWclose(in);
 }
 
+static int s_have_eeprom;
+
+/* The game starts another Xbox image (toolkit kernel_bridge.c launch_handoff, the launch data already saved): Content
+ * Download, or back from it. Each is an Activity in a process of its own with its own library (DownloadActivity.java,
+ * libdownloader.so); RestartActivity waits for this one to end, then opens the other. Done on SDL's thread. */
+static volatile int s_launch;
+#ifdef H2_DOWNLOADER
+#define H2_OTHER_XBE "default.xbe"
+#else
+#define H2_OTHER_XBE "downloader.xbe"
+#endif
+int xbox_LaunchImage(const char *file)
+{
+#ifdef H2_DOWNLOADER
+    if (!*file) {       /* the dashboard (its answer to "no Xbox Live account"): there is none, back to the game */
+        remove("data/LaunchData.bin");
+        file = H2_OTHER_XBE;
+    }
+#else
+    if (access("game_files/downloader.xbe", R_OK) != 0) return 0;
+#endif
+    if (strcasecmp(file, H2_OTHER_XBE)) return 0;
+    s_launch = 1;
+    for (;;) SDL_Delay(1000);
+}
+
+static void launch_other(void)
+{
+    JNIEnv *env = (JNIEnv *)SDL_AndroidGetJNIEnv();
+    jobject act = (jobject)SDL_AndroidGetActivity();
+    jclass c = act ? (*env)->GetObjectClass(env, act) : NULL;
+    jmethodID m = c ? (*env)->GetMethodID(env, c, "launchOther", "()V") : NULL;
+    if (m) (*env)->CallVoidMethod(env, act, m);
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    fprintf(stderr, "[APP] going on as %s\n", H2_OTHER_XBE);
+}
+
 int SDL_main(int argc, char **argv)
 {
     const char *ext, *internal;
@@ -268,7 +307,12 @@ int SDL_main(int argc, char **argv)
     /* voice chat: a Communicator in player 1's controller; the microphone is off, and its permission not asked for,
      * until the player turns it on (settings.txt mic_mode). RECOMP_USB_XBLC=0 in env.txt: none, tests. */
     setenv("RECOMP_USB_XBLC", "hub", 0);
-    if (!getenv("RECOMP_XBOX_MAC")) {
+    {   /* a console identity (IdentityActivity): its EEPROM has the console's own address */
+        struct stat sb;
+        snprintf(tmp, sizeof tmp, "%s/data/Identity/eeprom.bin", ext);
+        s_have_eeprom = stat(tmp, &sb) == 0 && sb.st_size == 256;
+    }
+    if (!getenv("RECOMP_XBOX_MAC") && !s_have_eeprom) {
         /* each install its own System Link MAC. Without a console EEPROM the toolkit makes it from the host name
          * (nvnet.c xbox_ConsoleMac), and every Android device is "localhost": two phones looked like one machine,
          * so a server took the second one's frames for the first one's on another path and dropped them (Moto G
@@ -376,7 +420,12 @@ int SDL_main(int argc, char **argv)
     for (;;) {
         /* SDL_WaitEvent looks every millisecond under Android, a thousand wake-ups a second that kept a processor core
          * from resting (2026-12-26). A controller's buttons and sticks do not come through here. */
-        if (!SDL_PollEvent(&e)) { SDL_Delay(5); continue; }
+        if (s_launch == 1) {
+            s_launch = 2;
+            launch_other();
+            memset(&e, 0, sizeof e);
+            e.type = SDL_QUIT;
+        } else if (!SDL_PollEvent(&e)) { SDL_Delay(5); continue; }
         switch (e.type) {
         case SDL_QUIT:
             /* _exit, not exit: exit()'s teardown (library destructors, atexit) ran while the game, renderer

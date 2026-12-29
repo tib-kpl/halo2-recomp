@@ -738,15 +738,64 @@ public class MainActivity extends SDLActivity {
         restartDialog(tr("Restart Halo 2 now to use the new language?"));
     }
 
+    /* this program ends (by its own quit path) and another of the app's opens once it has: null = the game */
+    void goOn(Class<?> next, String[] text) {
+        android.content.Intent i = new android.content.Intent(this, RestartActivity.class);
+        i.putExtra(RestartActivity.EXTRA_PID, android.os.Process.myPid());
+        if (next != null) i.putExtra(RestartActivity.EXTRA_NEXT, next.getName());
+        i.putExtra("text", text);
+        i.putExtra("install", nativeInstallDir());
+        i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(i);
+    }
+
+    /* app_android.c, the game started the disc's Downloader.xbe (Content Download); it quits by itself after this */
+    void launchOther() { goOn(DownloadActivity.class, null); }
+
+    /* Xbox Live (SettingsMenu): IdentityActivity's texts, in its T_ order */
+    private static final String[] LIVE_TEXT = { "Xbox Live",
+        "To sign in to Xbox Live (Insignia) and use Content Download, the game needs your own console's identity. Choose its "
+        + "backup files: eeprom.bin, the BIOS image and the MCPX boot ROM. Or choose the data folder of a PC install that is "
+        + "already set up.",
+        "Choose files", "Choose a folder", "Recover from Insignia...", "Start Halo 2", "Console EEPROM: needed.",
+        "Console EEPROM: read, serial number ending", "This EEPROM is damaged or not an Xbox EEPROM.",
+        "BIOS and MCPX boot ROM: needed, to prove that the EEPROM is a real console's.",
+        "That BIOS and MCPX boot ROM do not unlock this EEPROM. Use MCPX 1.0 for an Xbox 1.0, MCPX 1.1 for 1.1-1.6.",
+        "Verified: the EEPROM is a real console's. Your identity is saved.",
+        "The hard-drive key in those files is another console's.", "Xbox Live accounts:",
+        "No Xbox Live account yet. Choose DiskConfig.bin or an image of your console's drive, or recover your account from Insignia.",
+        "The accounts in that file were made on another console, so they were not added.",
+        "Nothing usable was found there.", "Your identity could not be saved.", "Gamertag",
+        "16-digit number from your insignia.live Web Dashboard",
+        "Enter your gamertag and the full 16-digit number from your insignia.live Web Dashboard.",
+        "Halo 2 is fetching your account. This page closes by itself.", "Your account was recovered.",
+        "This console could not sign in to Insignia. Check that it is registered with Insignia and your internet connection.",
+        "Insignia did not answer in time. Check your internet connection and try again.",
+        "Insignia did not accept that gamertag and number. Check both on your insignia.live Web Dashboard.",
+        "All eight account slots on this console are in use.", "The account was not recovered.", "Cancel",
+        "Reading the files...", "This device has no file picker." };
+
+    void openIdentity() {
+        android.app.AlertDialog d = dialog(this).setTitle(tr("Xbox Live"))
+                .setMessage(tr("Halo 2 closes to open the Xbox Live page. Go on?"))
+                .setPositiveButton(tr("YES"), (x, w) -> {
+                    String[] t = new String[LIVE_TEXT.length];
+                    for (int k = 0; k < t.length; k++) t[k] = tr(LIVE_TEXT[k]);
+                    goOn(IdentityActivity.class, t);
+                    nativeQuitGame();
+                })
+                .setNegativeButton(tr("NO"), null).create();
+        d.show();
+        if (d.getButton(android.app.AlertDialog.BUTTON_POSITIVE) != null)
+            d.getButton(android.app.AlertDialog.BUTTON_POSITIVE).requestFocus();
+    }
+
     void restartDialog(String message) {
         android.app.AlertDialog d = dialog(this)
                 .setTitle(tr("RESTART GAME"))
                 .setMessage(message)
                 .setPositiveButton(tr("YES"), (x, w) -> {
-                    android.content.Intent i = new android.content.Intent(this, RestartActivity.class);
-                    i.putExtra(RestartActivity.EXTRA_PID, android.os.Process.myPid());
-                    i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                    startActivity(i);
+                    goOn(null, null);
                     nativeQuitGame();
                 })
                 .setNegativeButton(tr("NO"), null)

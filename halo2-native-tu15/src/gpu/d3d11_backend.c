@@ -617,12 +617,55 @@ static void stats_flip(void)
 
 #define SHADER_COMPILE_FLAGS D3DCOMPILE_OPTIMIZATION_LEVEL3
 
+/* D3DCompile, past what the HLSL compiler of Wine (Proton) lacks or gets wrong. There every combiner shader failed and
+ * was compiled again at each draw: 0.5 fps from the title screen on under Proton 10 (2026-12-29). Under Wine the text
+ * - gets its own isfinite,
+ * - loses the depth copy's size check: a RWTexture2D has no GetDimensions there (Direct3D drops writes outside it),
+ * - has the geometry shader work on a copy of its triangle: one that writes to its input array had all three corners in
+ *   one register, so every triangle was a point and the screen stayed grey.
+ * Windows compiles the text as it is, and the shader cache's keys are made from the text as it is everywhere. */
+static HRESULT compile_hlsl(const char *src, size_t len, const char *name, const char *entry, const char *target,
+                            ID3DBlob **out, ID3DBlob **err)
+{
+    static const char own[] =
+        "bool h2finite(float x) { return (asuint(x) & 0x7F800000u) != 0x7F800000u; }\n"
+        "bool4 h2finite(float4 x) { return (asuint(x) & 0x7F800000u) != 0x7F800000u; }\n";
+    static const char *const swap[][2] = {
+        { "isfinite(", "h2finite(" },
+        { "packed_tex.GetDimensions(w, h);", "w = 65536u; h = 65536u;" },
+        { "gs_main(triangle VSOut v[3], inout TriangleStream<VSOut> s) {",
+          "gs_main(triangle VSOut in3[3], inout TriangleStream<VSOut> s) {"
+          " VSOut v[3]; v[0] = in3[0]; v[1] = in3[1]; v[2] = in3[2];" },
+    };
+    HMODULE ntdll = GetModuleHandleA("ntdll.dll");
+    HRESULT hr;
+    char *text, *p;
+    size_t n = sizeof own - 1 + len, cap = n + 1024;
+    int i;
+
+    if (!ntdll || !GetProcAddress(ntdll, "wine_get_version") || !(text = (char *)malloc(cap)))
+        return D3DCompile(src, len, name, NULL, NULL, entry, target, SHADER_COMPILE_FLAGS, 0, out, err);
+    memcpy(text, own, sizeof own - 1);
+    memcpy(text + sizeof own - 1, src, len);
+    text[n] = 0;
+    for (i = 0; i < (int)(sizeof swap / sizeof swap[0]); i++) {
+        size_t from = strlen(swap[i][0]), to = strlen(swap[i][1]);
+        for (p = text + sizeof own - 1; (p = strstr(p, swap[i][0])) != NULL && n + to < cap + from; p += to) {
+            memmove(p + to, p + from, n + 1 - (size_t)(p - text) - from);
+            memcpy(p, swap[i][1], to);
+            n = n + to - from;
+        }
+    }
+    hr = D3DCompile(text, n, name, NULL, NULL, entry, target, SHADER_COMPILE_FLAGS, 0, out, err);
+    free(text);
+    return hr;
+}
+
 static int compile(const char *src, size_t len, const char *name, const char *entry,
                    const char *target, ID3DBlob **out)
 {
     ID3DBlob *err = NULL;
-    HRESULT hr = D3DCompile(src, len, name, NULL, NULL, entry, target,
-                            SHADER_COMPILE_FLAGS, 0, out, &err);
+    HRESULT hr = compile_hlsl(src, len, name, entry, target, out, &err);
     if (FAILED(hr)) {
         fprintf(stderr, "[GPU-D3D11] shader %s/%s failed: %s\n", name, entry,
                 err ? (const char *)ID3D10Blob_GetBufferPointer(err) : "?");
@@ -837,8 +880,7 @@ static DWORD WINAPI rc_prebuild_worker(LPVOID arg)
             InterlockedIncrement(&s_pre_done_keys);
             continue;
         }
-        if (SUCCEEDED(D3DCompile(src, len, name, NULL, NULL, entry, target,
-                                 SHADER_COMPILE_FLAGS, 0, &blob, &err)) && blob) {
+        if (SUCCEEDED(compile_hlsl(src, len, name, entry, target, &blob, &err)) && blob) {
             gpu_pscache_store(src, len, name, entry, target, SHADER_COMPILE_FLAGS,
                               ID3D10Blob_GetBufferPointer(blob), ID3D10Blob_GetBufferSize(blob));
             InterlockedIncrement(&s_pre_built);
@@ -6323,8 +6365,39 @@ static int pull_small_overlap(Surf *s, uint64_t start, uint64_t end)
         return 0;
     {   /* test: RECOMP_GPU_SMALL_READBACK_OLD=1, the readback as before 2026-11-24 (presented, may go async) */
         static int old = -1;
+        static uint8_t *keep;           /* the shadow, then the guest's bytes: what the CPU wrote is where they differ */
+        static size_t keep_size;
+        size_t row = surf_guest_row(s), bytes = row * s->h, i;
+        uint32_t y;
+        int merge = 0;
         if (old < 0) old = getenv("RECOMP_GPU_SMALL_READBACK_OLD") != NULL;
-        return d3d_readback_ex(s->va, old);
+        /* The title wrote into the target after the GPU drew it: the disc downloader's button hints are a glow from the
+         * GPU with the words put in by the CPU, and the readback wiped the words. Those pixels stay the CPU's. */
+        if (s->guest_shadow && s->guest_shadow_bytes == bytes && s->bpp && guest_surface_changed(s) == 1) {
+            if (keep_size < bytes * 2) {
+                uint8_t *p = (uint8_t *)realloc(keep, bytes * 2);
+                if (p) { keep = p; keep_size = bytes * 2; }
+            }
+            if (keep_size >= bytes * 2) {
+                memcpy(keep, s->guest_shadow, bytes);
+                for (y = 0; y < s->h; ++y)
+                    memcpy(keep + bytes + y * row, s_surface_probe + (size_t)y * s->pitch, row);
+                merge = 1;
+            }
+        }
+        if (!d3d_readback_ex(s->va, old))
+            return 0;
+        if (merge && !s->gpu_dirty && s->guest_shadow && s->guest_shadow_bytes == bytes) {
+            for (i = 0; i + s->bpp <= bytes; i += s->bpp)       /* keep = the GPU's pixel, or the CPU's where it wrote */
+                if (!memcmp(keep + i, keep + bytes + i, s->bpp))
+                    memcpy(keep + i, s->guest_shadow + i, s->bpp);
+                else
+                    memcpy(keep + i, keep + bytes + i, s->bpp);
+            checked_write_guest_surface(s, keep, row);
+            s->guest_exact = 0;
+            s->guest_check_gen = 0;     /* the GPU's copy lacks those pixels: the next sync uploads them */
+        }
+        return 1;
     }
 }
 
@@ -13025,6 +13098,8 @@ static int arb_ensure(const Surf *sf)
     s_arb.bpp = sf->bpp;
     return 1;
 }
+
+static uint32_t arbdbg_sum(uint32_t va, uint32_t pitch, uint32_t h);   /* below: RECOMP_ARB_DEBUG */
 
 /* Write the pending frame into guest memory (it finished on the GPU a frame ago). */
 static void arb_complete(void)

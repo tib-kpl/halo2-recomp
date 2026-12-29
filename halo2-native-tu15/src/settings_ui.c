@@ -39,6 +39,15 @@ const char *su_help(int id, int ix, const char *root)
                 : "The game's text and these menus. The campaign's voices stay as on your disc: a voice pack for this language can be added in Config.exe (GAMEPLAY).";
 }
 
+const char *su_pad_note(int id, const int v[H2P_COUNT])
+{
+    static char out[160];
+    int other = id >= SU_PAD_JUMP && id < SU_PAD_STICKS ? h2_padmap_shared(v, id - SU_PAD_JUMP) : -1;
+    if (other < 0) return NULL;
+    snprintf(out, sizeof out, T("This button also does: %s."), T(su_rows[SU_PAD_JUMP + other].label));
+    return out;
+}
+
 int su_step(int id, int ix, int dir)
 {
     const SuRow *r = &su_rows[id];
@@ -113,6 +122,9 @@ static int *field(struct Halo2Settings *s, int id)
     case SU_CROUCH_TOGGLE: return &s->crouch_toggle;
     case SU_ZOOM_HOLD: return &s->zoom_hold;
     case SU_VIBRATION: return &s->vibration;
+#define P(i) case SU_PAD_JUMP + (i):
+    P(0) P(1) P(2) P(3) P(4) P(5) P(6) P(7) P(8) P(9) P(10) P(11) P(12) return &s->pad[id - SU_PAD_JUMP];
+#undef P
     case SU_GYRO_AIM: return &s->gyro_aim;
     case SU_GYRO_SENS: return &s->gyro_sens;
     case SU_GYRO_INVERT_X: return &s->gyro_invert_x;

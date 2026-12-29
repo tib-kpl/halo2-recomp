@@ -59,6 +59,7 @@ static char s_ee[MAX_PATH], s_ee_st[256], s_bios_st[256], s_key_st[256], s_acc[M
 static char s_root[MAX_PATH];               /* the install folder */
 static uint8_t s_eeprom[256];
 static int s_ee_ok;
+static int s_new;                           /* proven or found since the last save (id_unsaved) */
 static int s_unlocked;                      /* the BIOS's EEPROM key opened this EEPROM */
 static uint8_t s_eekey[16], s_hd[16];       /* that key, and the hard-drive key sealed in the EEPROM */
 static uint8_t s_titlekeys[16 + 16 + 256];
@@ -336,6 +337,7 @@ static uint32_t ee_sum(const uint8_t *p, unsigned n)
 
 static void update_state(void);
 
+#define EE_UNPROVEN "(not verified yet)"    /* the end of step 1's line until the BIOS has opened the EEPROM */
 static void check_eeprom(const char *path)
 {
     FILE *f = fopen(path, "rb");
@@ -355,7 +357,7 @@ static void check_eeprom(const char *path)
     }
     s_ee_ok = 1;
     snprintf(msg, sizeof msg, "Read: console serial number ending ...%.4s, network address %02X:%02X:%02X:.. "
-             "(not verified yet)", (const char *)s_eeprom + 0x34 + 8, s_eeprom[0x40], s_eeprom[0x41], s_eeprom[0x42]);
+             EE_UNPROVEN, (const char *)s_eeprom + 0x34 + 8, s_eeprom[0x40], s_eeprom[0x41], s_eeprom[0x42]);
     say(s_ee_st, msg);
     update_state();
 }
@@ -452,6 +454,7 @@ static int unlock_with_bios(const char *bios_path, const char *mcpx_path, const 
         memcpy(s_hd, hd, 16);
         s_unlocked = 1;
         s_have_titlekeys = title_keys(dec + at - 1 + 16);
+        s_new = 1;
         r = 0;
     }
 out:
@@ -518,6 +521,13 @@ static void update_state(void)
     case 1:  say(s_key_st, "OK: verified. It is the hard-drive key sealed in your console's EEPROM."); break;
     }
     SecureZeroMemory(t, sizeof t);
+    if (s_ee_ok && s_unlocked) {             /* the BIOS opened it: step 1's line says so too */
+        char *open = strstr(s_ee_st, EE_UNPROVEN);
+        if (open) {
+            snprintf(open, sizeof s_ee_st - (size_t)(open - s_ee_st), "(verified)");
+            if (!strncmp(s_ee_st, "Read: ", 6)) { memmove(s_ee_st + 4, s_ee_st + 6, strlen(s_ee_st + 6) + 1); memcpy(s_ee_st, "OK: ", 4); }
+        }
+    }
     v = verified();
     if (!v) {
         say(s_status, "Locked: nothing is saved or sent until steps 1-3 are verified.");
@@ -703,7 +713,7 @@ static void check_accounts(const char *path)
         }
     }
     if (!valid) { say(s_acc_st, "No Xbox Live accounts in that file (sectors 9-19 are empty)."); return; }
-    s_acc_ok = 1;
+    s_acc_ok = s_new = 1;
     snprintf(msg, sizeof msg, users ? "Found account(s) %s; they are added when you Save." : "Found the machine account but no player accounts.",
              s_gamertags);
     say(s_acc_st, msg);
@@ -758,6 +768,7 @@ static int save_identity(void)
     path_data("Identity\\titlekeys.bin", path, sizeof path);
     ok = ok && write_file(path, s_titlekeys, sizeof s_titlekeys);
     if (!ok) { tell("Your identity could not be saved to the data folder (Identity).", MB_ICONERROR); return 0; }
+    s_new = 0;
     return 1;
 }
 
@@ -1090,6 +1101,7 @@ int id_cli(void)
     update_state();
     snprintf(t, sizeof t, "%s", s_key_st); fprintf(stderr, "Hard-drive key: %s\n", t);
     if (!verified()) return 5;
+    snprintf(t, sizeof t, "%s", s_ee_st); fprintf(stderr, "EEPROM: %s\n", t);     /* "(verified)" by now */
     if (drive) { check_accounts(drive); snprintf(t, sizeof t, "%s", s_acc_st); fprintf(stderr, "Drive: %s\n", t); }
     if (check) { fprintf(stderr, "Verified. Nothing saved (--check).\n"); return 0; }
     save();
@@ -1197,3 +1209,4 @@ void id_browse_drive(void)
 
 void id_recover(void) { recover(); }
 void id_save(void) { save(); }
+int  id_unsaved(void) { return s_new && verified(); }

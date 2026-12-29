@@ -1664,11 +1664,13 @@ static uint32_t find_turret(V3 me, float range, DWORD now, float *out_d)
         uint32_t e = data + i * size, obj, idx;
         V3 at;
         float d;
+        const char *nm;
         if (!MEM16(e) || MEM8(e + 3) != (uint32_t)s_vehicle_type || !(obj = MEM32(e + 8)) || !is_turret(obj)) continue;
         if (MEM32(obj + 0x14) != NONE_IDX) continue;      /* a gun on a vehicle */
         idx = ((uint32_t)MEM16(e) << 16) | i;
         at = v3_at(obj + 0x64);
         if (fabsf(at.z - me.z) > 2.0f || (d = dist2d(at, me)) >= best_d || pick_banned(idx, now)) continue;
+        if (s_mp && (nm = tag_name(MEM32(obj))) && strstr(nm, "plasma_cannon")) continue;      /* its seat wants an animation (c_turret_mp_d) no player body has: 0 of 60 tries */
         if (s_mp && (at.z - me.z > 1.2f || at.z - me.z < -0.8f)) continue;   /* multiplayer: on its own floor (2026-12-08 Sanctuary: tried from under the platform, 1.7 below) */
         if (MEMF(obj + 0xEC) <= 0.0f && MEMF(obj + 0xF0) <= 0.0f && MEMF(obj + 0xEC) != 0.0f) continue;
         if (vehicle_taken(idx) || turret_score(at) <= -2) continue;
@@ -1741,11 +1743,20 @@ static float s_mem_minutes, s_adapt_push, s_adapt_cover;
 static int s_run_deaths, s_run_falls, s_run_stucks;
 static DWORD s_run_t0, s_mem_saved_t;
 /* the bots' built-in names (a bot profile gets one when data\\bot_names.txt has none left); also how a bot tells
- * another machine's bot from a human. "Halo 2 Server" is the dedicated server's own player, played by a bot. */
+ * another machine's bot from a human. A dedicated server's own player, when it is a bot, gets one of them too
+ * (h2_server.c, host=bot); "Halo 2 Server" is the server's default name, which a joining server's own
+ * player has. */
 static const char *const s_bot_builtin[] = { "Spartan-042", "ODST Raven", "Sgt Hornet", "Plasma Kid", "Covie Hunter", "Warthog Joe",
                                              "Noble Wolf", "Lance Cpl Rook", "Blue Leader", "Shock Trooper", "Spartan-219", "Red Spartan",
                                              "Grunt Slayer", "Pelican Pilot", "Halo Jumper", "Sgt Banshee" };
 #define BOT_BUILTIN_N ((int)(sizeof s_bot_builtin / sizeof s_bot_builtin[0]))
+#if BOT_PAD == 0
+/* for the dedicated server's own player when it is a bot (h2_server.c); NULL past the last */
+const char *h2_bot_builtin_name(int i)
+{
+    return i >= 0 && i < BOT_BUILTIN_N ? s_bot_builtin[i] : NULL;
+}
+#endif
 static int s_vh_humans;   /* deathmatch: human players in this match (see "the challenge for humans") */
 /* the challenge data in the map file (wrec, wspot, bot lines), defined with the weapons */
 static void chal_write(FILE *f);
@@ -2036,6 +2047,34 @@ static void vseat_set(uint32_t tag, int seat, int role)
     for (i = 0; i < s_vseat_n; i++) if (s_vseat[i].tag == tag && s_vseat[i].seat == seat) { s_vseat[i].role = (uint8_t)role; return; }
     if (s_vseat_n < 32) { s_vseat[s_vseat_n].tag = tag; s_vseat[s_vseat_n].seat = (int16_t)seat; s_vseat[s_vseat_n].role = (uint8_t)role; s_vseat_n++; }
 }
+/* multiplayer: where one gets onto a fixed gun, by the game's own test (2026-12-28, the user: "fix the bots getting on the gun
+ * turrets"). The seat's entry marker sits on the part that swings round, so it goes with the barrel: from the EYES within 1.0 of
+ * it, coming from behind the barrel (90 degrees either way) and looking at it. Node, offset and facing are
+ * the seat's in the maps. 0: not one of them */
+static int gun_seat(uint32_t vobj, V3 *at, V3 *back, float *c_way, float *c_look)
+{
+    static const struct { const char *name; int node; V3 at, back; float way, look; } G[2] = {
+        { "h_turret_ap", 1, { 0.02f, 0.0f, 0.21f }, { -1.0f, 0.0f, 0.0f }, 0.0f, 0.5f },
+        { "c_turret_ap", 3, { 0.11f, 0.0f, 0.0f }, { -0.97f, 0.0f, -0.26f }, 0.0f, 0.5f } };
+    const char *nm, *e;
+    uint32_t block, off, m;
+    float s;
+    V3 f, l, u, o;
+    int i;
+    if (!s_mp || !vobj || !(nm = tag_name(MEM32(vobj)))) return 0;
+    e = strrchr(nm, '\\'); e = e ? e + 1 : nm;
+    for (i = 0; i < 2 && strcmp(e, G[i].name); i++) {}
+    if (i == 2) return 0;
+    block = MEM32(vobj + 0x114); off = block >> 16;      /* the node matrices: size, offset; 52 bytes each, the position last */
+    if ((block & 0xFFFFu) < (uint32_t)(G[i].node + 1) * 52u || off < 0x100u || off > 0x4000u) return 0;
+    m = vobj + off + (uint32_t)G[i].node * 52u; s = MEMF(m); f = v3_at(m + 4); l = v3_at(m + 16); u = v3_at(m + 28); o = v3_at(m + 40);
+    at->x = o.x + s * (f.x * G[i].at.x + l.x * G[i].at.y + u.x * G[i].at.z);
+    at->y = o.y + s * (f.y * G[i].at.x + l.y * G[i].at.y + u.y * G[i].at.z);
+    at->z = o.z + s * (f.z * G[i].at.x + l.z * G[i].at.y + u.z * G[i].at.z);
+    back->x = f.x * G[i].back.x + u.x * G[i].back.z; back->y = f.y * G[i].back.x + u.y * G[i].back.z; back->z = f.z * G[i].back.x + u.z * G[i].back.z;
+    *c_way = G[i].way; *c_look = G[i].look;
+    return dist3d(*at, v3_at(vobj + 0x64)) < 3.0f;
+}
 static int is_turret(uint32_t vobj)
 {
     int i;
@@ -2044,7 +2083,8 @@ static int is_turret(uint32_t vobj)
     if (!vobj) return 0;
     /* multiplayer maps' fixed guns: objects\vehicles\h_turret_ap (the human machine gun), c_turret_ap (the Covenant one) */
     if ((nm = tag_name(MEM32(vobj))) && strstr(nm, "_turret_")) return 1;
-    if (s_mp && nm) {      /* a car is no fixed gun, whatever was once remembered where it is parked (District 2026-12-28: Warthogs on old turret marks) */
+    if (s_mp && nm) {
+        if (strstr(nm, "plasma_cannon")) return 1;      /* no car; nobody gets onto it either (find_turret) */      /* a car is no fixed gun, whatever was once remembered where it is parked (District 2026-12-28: Warthogs on old turret marks) */
         static const char *const car[] = { "warthog", "ghost", "banshee", "scorpion", "wraith", "spectre" };
         const char *e = strrchr(nm, '\\'); e = e ? e + 1 : nm;
         for (i = 0; i < 6; i++) if (!strcmp(e, car[i])) return 0;
@@ -7930,7 +7970,7 @@ static void bot_step(DWORD now)
         float sh = MEMF(mine + 0xF0);
         const char *why = NULL;
         if (s_drive_tries > 0) { vside_note(MEM32(object_ptr(vehicle)), 0, s_drive_side, 1); s_drive_tries = 0; }
-        if (on != vehicle) { on = vehicle; t_on = t_enemy = t_prev = now; engaged = 0; }
+        if (on != vehicle || now - t_prev > 1000) { on = vehicle; t_on = t_enemy = t_prev = now; engaged = 0; }      /* also when it comes back to the same gun: the old times had it off again at once */
         if (target) { t_enemy = now; engaged += now - t_prev < 300 ? now - t_prev : 0; }
         t_prev = now;
         s_drive_throttle = 0;
@@ -8403,15 +8443,36 @@ static void bot_step(DWORD now)
                 else dest = v3(g_seat.x, g_seat.y, me.z);
             }
         }
-        int press = gh ? dist2d(me, g_seat) < 1.6f && !g_rnd : fl ? dist2d(me, dest) < 0.35f && dist2d(me, vp) < 1.7f : wr ? (s_mp && now < s_board_until) || wr_in || (dist2d(me, dest) < 0.4f && dist2d(me, vp) < 2.2f) : big ? at_door || ((s_drive_try_t ? now - s_drive_try_t : now - s_drive_t) > 9000 && dist2d(me, vp) < 2.6f)
+        int gt = 0;
+        V3 g_back;
+        float g_way, g_look;
+        if (s_newv && gun_seat(dvo, &g_seat, &g_back, &g_way, &g_look)) {      /* a fixed gun: right up behind its barrel, round it first when in front */
+            float dx = g_seat.x - eye.x, dy = g_seat.y - eye.y, dz = g_seat.z - eye.z, l = sqrtf(dx * dx + dy * dy + dz * dz), h = sqrtf(g_back.x * g_back.x + g_back.y * g_back.y);
+            static uint32_t rnd = NONE_IDX;
+            gt = gh = 1;
+            if (l > 0.05f && h > 0.2f) {
+                float bx = g_back.x / h, by = g_back.y / h, way = -(dx * g_back.x + dy * g_back.y + dz * g_back.z) / l;
+                float look = (cosf(pitch) * (cosf(yaw) * dx + sinf(yaw) * dy) + sinf(pitch) * dz) / l;
+                float mb = (me.x - g_seat.x) * bx + (me.y - g_seat.y) * by, ml = (me.y - g_seat.y) * bx - (me.x - g_seat.x) * by, sd = ml < 0 ? -1.0f : 1.0f;      /* behind the seat, off to its side */
+                g_ok = l < 0.97f && look > g_look + 0.06f && way > g_way + 0.06f;
+                if (mb < 0.05f) rnd = s_drive_idx; else if (mb > 0.35f || rnd != s_drive_idx) rnd = NONE_IDX;
+                g_rnd = rnd != NONE_IDX && !g_ok;
+                if (s_drive_tries >= 2) sd = -sd * (fabsf(ml) < 0.8f ? 1.0f : -1.0f);      /* the other way round it */
+                if (g_rnd && fabsf(ml) < 0.8f) dest = v3(g_seat.x + bx * (mb - 0.1f) - by * 1.2f * sd, g_seat.y + by * (mb - 0.1f) + bx * 1.2f * sd, me.z);
+                else if (g_rnd) dest = v3(g_seat.x + bx * 0.7f - by * 0.9f * sd, g_seat.y + by * 0.7f + bx * 0.9f * sd, me.z);
+                else dest = v3(g_seat.x + bx * 0.45f, g_seat.y + by * 0.45f, me.z);
+            }
+            k = 3;
+        }
+        int press = gh ? dist2d(me, g_seat) < (gt ? 1.2f : 1.6f) && !g_rnd : fl ? dist2d(me, dest) < 0.35f && dist2d(me, vp) < 1.7f : wr ? (s_mp && now < s_board_until) || wr_in || (dist2d(me, dest) < 0.4f && dist2d(me, vp) < 2.2f) : big ? at_door || ((s_drive_try_t ? now - s_drive_try_t : now - s_drive_t) > 9000 && dist2d(me, vp) < 2.6f)
                         : dist2d(me, dest) < (s_mp || fl ? 0.5f : 0.9f) || (dist2d(me, vp) < (s_mp || fl ? 1.3f : 1.8f) && now > s_drive_try_t + 3000);
         (void)round_it;
-        int off_level = s_newv && s_mp && fabsf(vp.z - me.z) > 1.4f && !is_turret(dvo);      /* on the roof above it (Coagulation's base: 36 tries at a Banshee 2.4 to 4.5 below) */
+        int off_level = s_newv && s_mp && fabsf(vp.z - me.z) > 1.4f && (gt || !is_turret(dvo));      /* on the roof above it (Coagulation's base: 36 tries at a Banshee 2.4 to 4.5 below) */
         if (off_level) press = 0;
-        if (s_newv && s_mp && !off_level && !is_turret(dvo) && dist2d(me, vp) < 4.0f) s_brd_t = now;
+        if (s_newv && s_mp && !off_level && (gt || !is_turret(dvo)) && dist2d(me, vp) < 4.0f) s_brd_t = now;
         if (s_solo && wr && dist2d(me, vp) < 6.0f && now - s_drive_t < 14000) { s_wr_to = dest; s_wr_t = now; }
         static uint32_t over_idx = NONE_IDX; static DWORD over_t;
-        if (((s_newf && s_solo) || s_mp) && !wr && !fl && !is_turret(dvo) && vehicle_overturned(dvo) && (over_idx != s_drive_idx || now - over_t < 9000)) {
+        if (((s_newf && s_solo) || s_mp) && !wr && (!fl || (s_mp && MEMF(dvo + 0x84) < 0.0f)) && !is_turret(dvo) && vehicle_overturned(dvo) && (over_idx != s_drive_idx || now - over_t < 9000)) {
             /* it lies on its roof: hold X close to its middle until it is upright, the tries at its seat count from then on */
             float d2 = dist2d(me, vp);
             if (over_idx != s_drive_idx) { over_idx = s_drive_idx; over_t = now; bot_log("[BOT] own vehicle: on its roof: turning it over first\n"); }
@@ -8430,7 +8491,7 @@ static void bot_step(DWORD now)
                 steer_only = 1; facing_set = 1;
                 want_yaw = atan2f(g_seat.y - me.y, g_seat.x - me.x);
                 want_pitch = atan2f(g_seat.z - eye.z, dist2d(me, g_seat) > 0.3f ? dist2d(me, g_seat) : 0.3f);
-                if (dist2d(me, g_seat) > 0.6f) { move.x = dest.x - me.x; move.y = dest.y - me.y; moving = 1; }
+                if (gt ? !g_ok && dist2d(me, dest) > 0.08f : dist2d(me, g_seat) > 0.6f) { move.x = dest.x - me.x; move.y = dest.y - me.y; moving = 1; }
             } else if (s_solo && !big && !fl && !is_turret(dvo) && now < s_board_until) {
                 /* a Ghost lets one in within 1.25 of its seat and looking at it (its seat's entry radius and facing cone, read from
                  * the map 2026-12-27; pressed from 1.7 to 2.8 away and looking elsewhere: 8 tries, 1 in) */
@@ -8464,7 +8525,7 @@ static void bot_step(DWORD now)
             else if (now + 80 > s_board_until && top > -900) { bot_log("[BOT] own vehicle: on its nose: jumped %.2f above its middle at most, %.1f from it\n", top - vp.z, dist2d(me, vp)); top = -999; }
             want_pitch = atan2f(vp.z + 0.1f - me.z - 0.6f, dist2d(me, vp) > 0.4f ? dist2d(me, vp) : 0.4f);
         }
-        if (now < s_board_until && s_newv && s_mp && !is_turret(dvo)) {
+        if (now < s_board_until && s_newv && s_mp && (gt || !is_turret(dvo))) {
             /* the game looks once, when X has been down a quarter second: not facing the seat then, that press is lost however
              * long it is held (2026-12-28: every entry came 0.25 s after the press, 2 of 3 tries were lost turning) */
             static DWORD ok_t;
@@ -10678,6 +10739,25 @@ static int hmac_sha1_zero_key(const uint8_t *data, ULONG n, uint8_t out[20])
  * in the last 20), its SaveMeta.xbx naming it and its auxilary.bin. Returns how many there are. */
 static char s_botname[BOT_PROFILES][17];
 static int s_botname_n, s_bot_profiles_at_start = -1;
+/* a profile file's name (16 UTF-16 characters at +8) in ASCII; "" if it cannot be read */
+static void bot_profile_file_name(const char *p, char out[17])
+{
+    FILE *f;
+    int k;
+    out[0] = out[16] = 0;
+    if (!(f = fopen(p, "rb"))) return;
+    {
+        uint16_t w[16];
+        if (fseek(f, 8, SEEK_SET) == 0 && fread(w, 2, 16, f) == 16)
+            for (k = 0; k < 16; k++) { out[k] = (char)w[k]; if (!w[k]) break; }
+    }
+    fclose(f);
+}
+static int bot_name_in(char (*list)[17], int n, const char *nm)
+{
+    while (n-- > 0) if (!_stricmp(list[n], nm)) return 1;
+    return 0;
+}
 static int bot_profiles_ensure(void)
 {
     const char *const *names = s_bot_builtin;
@@ -10685,10 +10765,10 @@ static int bot_profiles_ensure(void)
      * (adding bots with Y then needs them; the profiles come back when this is removed) */
     fprintf(stderr, "[BOT] profiles: H2_NO_BOT_PROFILES=%s\n", getenv("H2_NO_BOT_PROFILES") ? getenv("H2_NO_BOT_PROFILES") : "(unset)");
     if (getenv("H2_NO_BOT_PROFILES") && getenv("H2_NO_BOT_PROFILES")[0] == '1') return 0;
-    char dir[MAX_PATH], pat[MAX_PATH], tmpl[MAX_PATH] = "", used[BOT_PROFILES][17];
+    char dir[MAX_PATH], pat[MAX_PATH], tmpl[MAX_PATH] = "", used[BOT_PROFILES][17], other[4][17];
     WIN32_FIND_DATAA fd;
     HANDLE fh;
-    int have = 0, made = 0, k;
+    int have = 0, made = 0, others = 0, k;
     uint8_t prof[500];
     FILE *f;
     {   /* the dedicated server keeps its bots with its own profile in data\ServerData (h2_server.c), out of the
@@ -10708,20 +10788,15 @@ static int bot_profiles_ensure(void)
             char p[MAX_PATH];
             if (have < BOT_PROFILES) {
                 snprintf(p, sizeof p, "%s\\%s\\profile", dir, fd.cFileName);
-                used[have][0] = 0;
-                if ((f = fopen(p, "rb")) != NULL) {
-                    uint16_t w[16];
-                    if (fseek(f, 8, SEEK_SET) == 0 && fread(w, 2, 16, f) == 16)
-                        for (k = 0; k < 16; k++) { used[have][k] = (char)w[k]; if (!w[k]) break; }
-                    used[have][16] = 0;
-                    fclose(f);
-                }
+                bot_profile_file_name(p, used[have]);
             }
             have++;
-        } else if (!tmpl[0]) {
+        } else {   /* another profile (the player's, or the dedicated server's own): the template, and a name no bot gets */
             char p[MAX_PATH];
             snprintf(p, sizeof p, "%s\\%s\\profile", dir, fd.cFileName);
-            if (GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES) snprintf(tmpl, sizeof tmpl, "%s\\%s", dir, fd.cFileName);
+            if (GetFileAttributesA(p) == INVALID_FILE_ATTRIBUTES) continue;
+            if (!tmpl[0]) snprintf(tmpl, sizeof tmpl, "%s\\%s", dir, fd.cFileName);
+            if (others < 4) { bot_profile_file_name(p, other[others]); if (other[others][0]) others++; }
         }
     } while (FindNextFileA(fh, &fd));
     FindClose(fh);
@@ -10771,13 +10846,13 @@ static int bot_profiles_ensure(void)
             }
             for (tries = 0; tries < mine_n && !nm; tries++) {
                 for (i = 0; i < have && i < BOT_PROFILES; i++) if (!strcmp(used[i], mine[tries])) break;
-                if (i == have || i == BOT_PROFILES) nm = mine[tries];
+                if ((i == have || i == BOT_PROFILES) && !bot_name_in(other, others, mine[tries])) nm = mine[tries];
             }
         }
         for (tries = 0; tries < 50 && !nm; tries++) {
             const char *c = names[rand() % BOT_BUILTIN_N];
             for (i = 0; i < have && i < BOT_PROFILES; i++) if (!strcmp(used[i], c)) break;
-            if (i == have || i == BOT_PROFILES) nm = c;
+            if ((i == have || i == BOT_PROFILES) && !bot_name_in(other, others, c)) nm = c;
         }
         if (!nm) nm = "Spartan Bot";
         memcpy(pr, prof, sizeof pr);

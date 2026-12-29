@@ -26,15 +26,15 @@
 static int s_v[SU_COUNT];
 static KbMap s_map;
 
-/* The window. The first five pages are the table's tabs (SU_TAB_*). */
-enum { PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_GAMEPLAY, PAGE_NETWORK, PAGE_AUDIO, PAGE_LIVE, PAGE_CONTROLS, PAGE_EXTRAS,
+/* The window. The first six pages are the table's tabs (SU_TAB_*). */
+enum { PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_GAMEPLAY, PAGE_NETWORK, PAGE_AUDIO, PAGE_PAD, PAGE_LIVE, PAGE_CONTROLS, PAGE_EXTRAS,
        PAGE_COUNT };
 enum { B_RESET, B_SAVE, B_CANCEL, B_COUNT };
 static const char *const B_TXT[B_COUNT] = { "RESET DEFAULTS", "SAVE", "CANCEL" };
-static const char *const TABS[PAGE_COUNT] = { "DISPLAY", "GRAPHICS", "GAMEPLAY", "NETWORK", "AUDIO", "XBOX LIVE",
+static const char *const TABS[PAGE_COUNT] = { "DISPLAY", "GRAPHICS", "GAMEPLAY", "NETWORK", "AUDIO", "CONTROLLER", "XBOX LIVE",
                                               "CONTROLS", "EXTRAS" };
 static const int TAB_ICON[PAGE_COUNT] = { UI_ICON_DISPLAY, UI_ICON_GRAPHICS, UI_ICON_GAMEPLAY, UI_ICON_NETWORK,
-                                          UI_ICON_AUDIO, UI_ICON_LIVE, UI_ICON_CONTROLS, UI_ICON_EXTRAS };
+                                          UI_ICON_AUDIO, UI_ICON_CONTROLS, UI_ICON_LIVE, UI_ICON_KEYS, UI_ICON_EXTRAS };
 /* The XBOX LIVE tab's buttons (identity.c does the work), and its hard-drive key box (a real edit control). */
 enum { IDB_EEPROM, IDB_BIOS, IDB_KEYFILE, IDB_SHOW, IDB_DRIVE, IDB_RECOVER, IDB_SAVE, IDB_COUNT };
 #define ID_KEY_EDIT 501
@@ -42,13 +42,13 @@ static RECT s_idb_r[IDB_COUNT];
 static int s_hover_idb = -1;
 static HFONT s_key_font;
 static HBRUSH s_key_brush;
-static const char *const PAGE_TITLE[5] = { "Display", "Graphics", "Gameplay", "Network", "Audio" };
-static const char *const PAGE_ABOUT[5] = {
+static const char *const PAGE_TITLE[6] = { "Display", "Graphics", "Gameplay", "Network", "Audio", "Controller" };
+static const char *const PAGE_ABOUT[6] = {
     "How the game fills your screen.", "Picture quality and smoothness.",
     "The view, the HUD and the language.", "Playing with others over System Link.",
-    "Volume, speakers and the room's echo.",
+    "Volume, speakers and the room's echo.", "Which button does what while you play.",
 };
-#define BASE_W 1140   /* eight tabs (AUDIO, 2026-12-17; 1040 for seven, 960 for six) */
+#define BASE_W 1260   /* nine tabs (CONTROLLER, 2026-12-28; 1140 for eight, 1040 for seven) */
 #define BASE_H 880
 static float s_scale = 1.0f;
 static int s_page = PAGE_DISPLAY;
@@ -64,7 +64,8 @@ static int s_nhits;
 static RECT s_tab_r[PAGE_COUNT], s_btn_r[B_COUNT], s_upd_r, s_report_r, s_dl_r;
 static int s_hover_upd, s_hover_report, s_hover_dl, s_upd_state = -1;
 
-static int opt_page(void) { return s_page <= PAGE_AUDIO; }
+static int opt_page(void) { return s_page <= PAGE_PAD; }
+static int s_clear_armed;             /* CONTROLS: Clear All asks once more */
 static void key_box_place(void);
 static void set_page(int page)
 {
@@ -74,6 +75,7 @@ static void set_page(int page)
     s_sel_row = s_sel_col = -1;
     s_help_row = -1;
     s_status[0] = 0;
+    s_clear_armed = 0;
 }
 
 
@@ -396,6 +398,7 @@ static void draw(HDC dc, int w, int h)
             c.opt_label[i] = su_rows[SU_MOUSE_AIM + i].label;
             c.opt_val[i] = su_text(SU_MOUSE_AIM + i, s_v[SU_MOUSE_AIM + i]);
         }
+        c.button2 = s_clear_armed ? "Press again to clear" : "Clear All";
         SetRect(&area, px(32), px(156), w - px(32), h - px(76));
         s_nhits = ui_controls(dc, &f, &area, &c, s_hits, (int)(sizeof s_hits / sizeof s_hits[0]));
     } else if (s_page == PAGE_EXTRAS) {
@@ -456,11 +459,18 @@ static void draw(HDC dc, int w, int h)
         }
         if (show >= 0 && show < s_nids) {
             int id = s_ids[show];
-            ui_help_box(dc, &f, &help, su_rows[id].label, su_help(id, s_v[id], voices_root()), row_off(id), su_rows[id].next_start);
+            ui_help_box(dc, &f, &help, su_rows[id].label, su_help(id, s_v[id], voices_root()),
+                        row_off(id) ? row_off(id) : su_pad_note(id, &s_v[SU_PAD_JUMP]), su_rows[id].next_start);
         } else
             ui_help_box(dc, &f, &help, PAGE_TITLE[s_page], PAGE_ABOUT[s_page], NULL, 0);
         SetRect(&art, px(612), px(156), w - px(48), h - px(84));
         ui_art_panel(dc, &f, &art, TAB_ICON[s_page], PAGE_TITLE[s_page]);
+        if (s_page == PAGE_NETWORK && syslink_shown() && su_rows[SU_SYSLINK].val[s_v[SU_SYSLINK]]) {
+            RECT wr;                       /* no Recomp server answers a game with the consoles' key */
+            SetRect(&wr, art.left + px(12), art.top + px(12), art.right - px(12), art.top + px(172));
+            ui_warn_box(dc, &f, &wr, "PUBLIC SERVER HIDDEN",
+                        "System Link is set to Xbox and xemu, so USA West Slayer and other Recomp servers do not show up. For public server play, change it to Recomp players and restart the game.");
+        }
     }
     /* footer */
     {
@@ -1028,7 +1038,9 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
                         load_all(1);
                         snprintf(s_status, sizeof s_status, "Defaults restored. Save to keep them.");
                     } else if (i == B_SAVE) {
-                        if (ok_to_close(h) && save_all(h)) DestroyWindow(h);
+                        if (!ok_to_close(h)) return 0;
+                        if (id_unsaved()) id_save();        /* this SAVE closes the window: keep the identity too */
+                        if (!id_unsaved() && save_all(h)) DestroyWindow(h);
                         return 0;
                     } else {
                         if (ok_to_close(h)) DestroyWindow(h);
@@ -1049,7 +1061,16 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         if (hit(x, y, &row, &col)) {
             s_status[0] = 0;
-            if (col == UI_HIT_PREV || col == UI_HIT_NEXT) {
+            if (col != UI_HIT_BUTTON) s_clear_armed = 0;
+            if (col == UI_HIT_BUTTON) {                 /* Clear All: the second click does it, SAVE keeps it */
+                if (m == WM_LBUTTONDOWN) {
+                    if (s_clear_armed) kb_clear_all(&s_map);
+                    snprintf(s_status, sizeof s_status, "%s", s_clear_armed
+                             ? "Every key is cleared. The arrows, Enter, Space and Backspace still work the menus."
+                             : "Press Clear All again to take every key off every action.");
+                    s_clear_armed = !s_clear_armed;
+                }
+            } else if (col == UI_HIT_PREV || col == UI_HIT_NEXT) {
                 if (m == WM_LBUTTONDOWN) step_option(row, col == UI_HIT_NEXT ? 1 : -1);
             } else if (m == WM_LBUTTONDOWN) {
                 s_sel_row = row; s_sel_col = col; s_listen = 1;

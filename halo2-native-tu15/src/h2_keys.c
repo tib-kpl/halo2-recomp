@@ -54,6 +54,7 @@
 #include "h2_layout.h"
 #include "keybinds.h"
 #include "settings.h"
+#include "h2_padmap.h"
 #include "gen/recomp_types.h"
 
 extern int xbox_FramebufferKeyDown(int vk);     /* toolkit input/keyboard.c */
@@ -77,6 +78,13 @@ static int s_nvk[K_N];
 static volatile long s_held, s_switch_n, s_zoomout_n, s_zoomrel_n, s_poll_n;
 /* the first key of the action, dual wield, grenade and left weapon keys, for the keyboard prompts (h2_buttons.c) */
 static char s_prompt[4][24];
+/* The keys that work the menus when the player's key map leaves them out (Clear All): arrows, Enter, Space, Backspace. A
+ * bit is set while the menu button has no key and the key has no action; only outside play. */
+static const struct { uint8_t vk, ctrl; } FALLBACK[] = {
+    { 0x26, 0 }, { 0x28, 1 }, { 0x25, 2 }, { 0x27, 3 },         /* the arrows: the D-pad */
+    { 0x0D, 4 }, { 0x20, 8 }, { 0x08, 9 }, { 0x0D, 8 } };       /* Enter: START; Space: A; Backspace: B; Enter: A */
+#define NFALL (int)(sizeof FALLBACK / sizeof FALLBACK[0])
+static unsigned s_fallback;
 static volatile long s_hand;    /* HAND_* at the last pad poll: the left trigger's prompt follows it */
 
 static int is_mouse_vk(int vk)
@@ -137,6 +145,17 @@ static void load(void)
             for (k = 0; k < m.count[CTRL[w]]; k++) add_name(w, m.key[CTRL[w]][k]);
         }
     }
+    s_fallback = 0;
+    for (k = 0; k < NFALL; k++) {
+        const char *n = kb_name_from_vk(FALLBACK[k].vk);
+        int c, i, used = m.count[FALLBACK[k].ctrl] != 0;
+        for (c = 0; c < KB_NCTRL && !used; c++)
+            for (i = 0; i < m.count[c]; i++)
+                if (n && (!_stricmp(m.key[c][i], n) || (FALLBACK[k].vk == 0x0D && !_stricmp(m.key[c][i], "return")))) used = 1;
+        if (k == NFALL - 1 && (s_fallback & 0x20)) used = 1;    /* Space accepts already */
+        if (!used) s_fallback |= 1u << k;
+    }
+    if (s_fallback) fprintf(stderr, "[KEYS] menu keys kept for the menus (unbound): %02X\n", s_fallback);
     snprintf(s_prompt[0], sizeof s_prompt[0], "%s", m.count[KB_ACTION] ? m.key[KB_ACTION][0] : "");
     snprintf(s_prompt[1], sizeof s_prompt[1], "%s", m.count[KB_DUAL] ? m.key[KB_DUAL][0] : "");
     snprintf(s_prompt[2], sizeof s_prompt[2], "%s", m.count[KB_GRENADE] ? m.key[KB_GRENADE][0] : "");
@@ -285,6 +304,12 @@ void h2_keys_pad(unsigned short *buttons, unsigned char *analog, int mouse_keys)
         if (d[K_RELOAD] || d[K_ACTION]) analog[2] = 255;     /* XBOX_BUTTON_X */
         if (d[K_SWITCH] || d[K_DUAL]) analog[3] = 255;       /* XBOX_BUTTON_Y */
     }
+    if (s_fallback && !h2_padmap_playing())
+        for (w = 0; w < NFALL; w++)
+            if ((s_fallback >> w & 1) && xbox_FramebufferKeyDown(FALLBACK[w].vk)) {
+                if (FALLBACK[w].ctrl < 8) *buttons |= (unsigned short)(1u << FALLBACK[w].ctrl);
+                else analog[FALLBACK[w].ctrl - 8] = 255;
+            }
     if (kb_voice_on()) {
         if (d[K_MIC] && !was[K_MIC]) mic_toggle();
         if (d[K_TALK]) xbox_mic_talk();
@@ -300,8 +325,8 @@ void h2_keys_pad(unsigned short *buttons, unsigned char *analog, int mouse_keys)
             crouched = !crouched;
             fprintf(stderr, "[KEYS] crouch toggled %s\n", crouched ? "on" : "off");
         }
-        if (crouched) *buttons |= 0x0040;                              /* LEFT_THUMB */
-        else if (d[K_CROUCH]) *buttons &= (unsigned short)~0x0040;
+        if (crouched) h2_padmap_press(buttons, analog, 14);            /* the left stick click, or the profile's crouch */
+        else if (d[K_CROUCH]) h2_padmap_release(buttons, analog, 14);
     }
     for (w = 0; w < K_N; w++) was[w] = d[w];
     XCHG(&s_poll_n, s_poll_n + 1);
@@ -312,8 +337,9 @@ void h2_keys_pad(unsigned short *buttons, unsigned char *analog, int mouse_keys)
     if (!d[K_GREN] && !d[K_LEFT]) return;
     st = hand_state();
     /* in a vehicle either key is its left trigger (MCC's "vehicle function 1" is the right mouse button) */
-    if (st == HAND_SEAT ? (d[K_GREN] || d[K_LEFT]) : st == HAND_TWO ? d[K_LEFT] : d[K_GREN]) analog[6] = 255;   /* XBOX_BUTTON_LTRIGGER */
-    if (st != HAND_ONE && d[K_LEFT]) *buttons &= (unsigned short)~0x0080;                                   /* RIGHT_THUMB: not Zoom too */
+    if (st != HAND_ONE && d[K_LEFT]) h2_padmap_release(buttons, analog, 15);    /* the right stick click: not Zoom too */
+    if (st == HAND_SEAT ? (d[K_GREN] || d[K_LEFT]) : st == HAND_TWO ? d[K_LEFT] : d[K_GREN])
+        h2_padmap_press(buttons, analog, 6);                                    /* the left trigger's job */
 }
 
 /* The hand hook after 0x001889D0 in 0x001898A0 (see the top): ctl the control struct it built, pc the player's

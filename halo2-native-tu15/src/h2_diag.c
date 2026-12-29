@@ -760,6 +760,9 @@ static int game_path(uint32_t va, char *out, size_t cap)
 int h2_game_in_map(void)
 {
     char cur[128];
+#ifdef H2_DOWNLOADER
+    return 0;           /* the content downloader: other code at the game's addresses */
+#endif
     return game_path(GAME_SCENARIO, cur, sizeof cur) && !strstr(cur, "mainmenu");
 }
 
@@ -788,6 +791,7 @@ static const char *screen_name(uint32_t id)
     case 6:   return "main menu";
     case 7:   return "confirmation (e.g. Leave Game?)";
     case 10:  return "choose profile";
+    case 13:  return "System Link games";
     case 14:  return "pregame lobby";
     case 20:  return "sign in to Xbox Live";
     case 30:  return "split screen choose profile";
@@ -802,6 +806,7 @@ volatile LONG g_h2_profile_screen;
 volatile LONG g_h2_screen_id, g_h2_screen_seq;   /* the last screen opened, and a count of them */
 
 void h2_mouse_screen_opened(uint32_t id);
+void h2_maps_link_list(void);            /* h2_maps.c */
 
 void h2_diag_screen(uint32_t id, uint32_t arg2)
 {
@@ -815,6 +820,9 @@ void h2_diag_screen(uint32_t id, uint32_t arg2)
     g_h2_screen_id = (LONG)id;
     h2_mouse_screen_opened(id);   /* h2_mouse.c: the START menu (195) holds the mouse back while it lives */
     InterlockedIncrement(&g_h2_screen_seq);
+#ifndef H2_DOWNLOADER
+    if (id == 13) h2_maps_link_list();   /* System Link's Available Games */
+#endif
     if (n > GAME_SCREEN_CAP)
         return;
     snprintf(line, sizeof line, "[GAME] screen %u%s%s%s%s\n", (unsigned)id, name ? " (" : "", name ? name : "",

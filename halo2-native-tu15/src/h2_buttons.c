@@ -39,6 +39,7 @@
 #include "gen/recomp_types.h"
 #include "h2_layout.h"
 #include "input/input_map.h"
+#include "h2_padmap.h"
 
 void halo2_install_root(char *out, size_t n);
 void xbox_InputKeyboardBindings(struct InputBindings *b);
@@ -118,6 +119,14 @@ void h2_btn_char(uint32_t ch, uint32_t font)
         }
     }
 #endif
+    {   /* the player's own buttons, and the profile's layouts for the keys (h2_padmap.c): in play, not in the menus */
+        static unsigned gen;
+        unsigned g = h2_padmap_prompt_gen();
+        if (g != gen) {
+            gen = g;
+            if (st == s_style_drawn) glyph_cache_flush();
+        }
+    }
     if (st != s_style_drawn) {
         s_style_drawn = st;
         glyph_cache_flush();
@@ -406,7 +415,14 @@ static int code_control(uint32_t ch)
 }
 
 /* a short label for the first key bound to `control`, or 0 when none */
+static int key_label(int control, char *out, size_t n);
 int h2_btn_key_label(int control, char *out, size_t n)
+{
+    /* the game names the button its profile layout has for the action; the keys are the standard layout's */
+    if (control >= 0 && control < 16) control = h2_padmap_prompt(control ^ 8, 1) ^ 8;    /* (InputControl: D-pad .. first) */
+    return key_label(control, out, n);
+}
+static int key_label(int control, char *out, size_t n)
 {
     static const struct { const char *name, *label; } shorts[] = {
         { "space", "SPC" }, { "return", "ENT" }, { "enter", "ENT" }, { "escape", "ESC" }, { "esc", "ESC" },
@@ -449,6 +465,47 @@ int h2_btn_key_label(int control, char *out, size_t n)
     return 1;
 }
 
+/* a trigger's or a stick click's label: its own picture is wide, a face button's place is not */
+static void wide_label(const char *label)
+{
+    if (s_w < 28) round_label(label); else pill_label(label);
+}
+
+/* the D-pad with one arm lit: 0 up, 1 down, 2 left, 3 right */
+static void dpad_icon(int dir)
+{
+    float cx = s_w / 2.0f, cy = s_h / 2.0f, rad = (s_w < s_h ? s_w : s_h) / 2.0f - 0.4f, a = rad * 0.3f, k[5];
+    k[0] = cx; k[1] = cy; k[4] = 1.0f;
+    k[2] = rad; k[3] = a + 0.4f; fill(sd_rrect, k, DARK[0], DARK[1], DARK[2], 1);
+    k[2] = a + 0.4f; k[3] = rad; fill(sd_rrect, k, DARK[0], DARK[1], DARK[2], 1);
+    k[0] = cx + (dir == 2 ? -1 : dir == 3 ? 1 : 0) * rad * 0.62f;
+    k[1] = cy + (dir == 0 ? -1 : dir == 1 ? 1 : 0) * rad * 0.62f;
+    k[2] = dir >= 2 ? rad * 0.28f : a * 0.7f; k[3] = dir >= 2 ? a * 0.7f : rad * 0.28f; k[4] = 0.4f;
+    fill(sd_rrect, k, 1, 1, 1, 1);
+}
+
+/* the Xbox style's buttons, drawn only where the player's own buttons put another one in a prompt */
+static void xbox_icon(int btn)
+{
+    static const float col[4][3] = { { 0.20f, 0.58f, 0.16f }, { 0.74f, 0.16f, 0.13f }, { 0.16f, 0.32f, 0.76f }, { 0.80f, 0.62f, 0.08f } };
+    static const char *face[4] = { "A", "B", "X", "Y" };
+    float cx = s_w / 2.0f, cy = s_h / 2.0f, rad = (s_w < s_h ? s_w : s_h) / 2.0f - 0.4f;
+    switch (btn) {
+    case 0: case 1: case 2: case 3:
+        disc(cx, cy, rad, col[btn][0], col[btn][1], col[btn][2]);
+        text(face[btn], cx, cy + 0.2f, fit_dot(1, rad * 1.3f, rad * 1.1f), 1, 1, 1);
+        break;
+    case 4: round_label("LB"); break;
+    case 5: round_label("RB"); break;
+    case 6: wide_label("LT"); break;
+    case 7: wide_label("RT"); break;
+    case 12: round_label("ST"); break;
+    case 13: round_label("BK"); break;
+    case 14: wide_label("L3"); break;
+    case 15: wide_label("R3"); break;
+    }
+}
+
 /* Redraw the icon for `ch` in style `st` on a w x h canvas. 0 = leave the game's picture. */
 static int draw_icon(uint32_t ch, int st, int w, int h)
 {
@@ -462,6 +519,16 @@ static int draw_icon(uint32_t ch, int st, int w, int h)
         st = ST_NIN;                      /* the same icons as the Pro Controller */
     if (c < 0 || w > MAXW || h > MAXH)
         return 0;
+    if (st != ST_KEY) {                   /* the controller's button for this action (h2_padmap.c) */
+        static const uint8_t code[16] = { 0, 1, 2, 3, 4, 5, 6, 7, 0, 0, 0, 0, 0xC, 0xD, 0xE, 0xF };
+        int btn = h2_padmap_prompt(c ^ 8, 0);
+        if (st == ST_XBOX && btn == (c ^ 8))
+            return 0;
+        cv_clear(w, h);
+        if (btn >= 8 && btn < 12) { dpad_icon(btn - 8); return 1; }
+        if (st == ST_XBOX) { xbox_icon(btn); return 1; }
+        ch = 0xE100u + code[btn];
+    }
     cv_clear(w, h);
     if (st == ST_KEY) {
         if (!h2_btn_key_label(c, lab, sizeof lab))
@@ -474,12 +541,12 @@ static int draw_icon(uint32_t ch, int st, int w, int h)
         case 0xE100: case 0xE101: case 0xE102: case 0xE103: round_label(retro_face[ch - 0xE100]); return 1;
         case 0xE104: round_label("L1"); return 1;
         case 0xE105: round_label("R1"); return 1;
-        case 0xE106: pill_label("L2"); return 1;
-        case 0xE107: pill_label("R2"); return 1;
-        case 0xE10C: pill_label("ST"); return 1;            /* Start, Select */
-        case 0xE10D: pill_label("SE"); return 1;
-        case 0xE10E: pill_label("L3"); return 1;
-        case 0xE10F: pill_label("R3"); return 1;
+        case 0xE106: wide_label("L2"); return 1;
+        case 0xE107: wide_label("R2"); return 1;
+        case 0xE10C: wide_label("ST"); return 1;            /* Start, Select */
+        case 0xE10D: wide_label("SE"); return 1;
+        case 0xE10E: wide_label("L3"); return 1;
+        case 0xE10F: wide_label("R3"); return 1;
         default: return 0;
         }
     switch (ch) {
@@ -488,12 +555,12 @@ static int draw_icon(uint32_t ch, int st, int w, int h)
         return 1;
     case 0xE104: round_label(st == ST_PS ? "L1" : "L"); return 1;
     case 0xE105: round_label(st == ST_PS ? "R1" : "R"); return 1;
-    case 0xE106: pill_label(st == ST_PS ? "L2" : "ZL"); return 1;
-    case 0xE107: pill_label(st == ST_PS ? "R2" : "ZR"); return 1;
+    case 0xE106: wide_label(st == ST_PS ? "L2" : "ZL"); return 1;
+    case 0xE107: wide_label(st == ST_PS ? "R2" : "ZR"); return 1;
     case 0xE10C: if (st == ST_PS) ps_menu(0); else round_label("+"); return 1;
     case 0xE10D: if (st == ST_PS) ps_menu(1); else round_label("-"); return 1;
-    case 0xE10E: pill_label(st == ST_PS ? "L3" : "LS"); return 1;
-    case 0xE10F: pill_label(st == ST_PS ? "R3" : "RS"); return 1;
+    case 0xE10E: wide_label(st == ST_PS ? "L3" : "LS"); return 1;
+    case 0xE10F: wide_label(st == ST_PS ? "R3" : "RS"); return 1;
     }
     return 0;
 }
@@ -577,7 +644,7 @@ void h2_btn_glyph(uint32_t buf, uint32_t hdr)
     if (w <= 0 || h <= 0 || w * h * 2 > 0x2000)
         return;
     px = (uint16_t *)XBOX_PTR(buf);
-    if (st != ST_XBOX && draw_icon(ch, st, w, h))
+    if (draw_icon(ch, st, w, h))
         cv_out(px);
     else
         st = ST_XBOX;

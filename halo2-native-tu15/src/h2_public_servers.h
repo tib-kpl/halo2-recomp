@@ -20,7 +20,13 @@
 
 #ifndef H2_HAVE_PUBLIC_SERVERS
 /* the list as text in out (n bytes); 0 when there is none */
-static int h2_public_servers_get(char *out, size_t n) { (void)out; (void)n; return 0; }
+static int h2_public_servers_get(char *out, size_t n)
+{   /* the packaging scripts look for this text and refuse such a build (1.2.7 went out without the list), unless
+     * H2_NO_PUBLIC_SERVERS=1 says that it is meant */
+    static const char *volatile s_mark = "h2: built without the public servers";
+    (void)out; (void)n;
+    return s_mark ? 0 : 0;
+}
 static void h2_public_servers_wipe(char *out, size_t n) { volatile char *p = out; while (n--) *p++ = 0; }
 #endif
 

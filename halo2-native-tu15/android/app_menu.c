@@ -40,6 +40,7 @@ int g_app_cutscene_fill = 1;
 int g_app_bot;                                  /* h2_bot.c bot_allowed */
 extern int g_halo2_single_vblank;               /* linux-server/server_main.c: 1 = 60 fps */                    /* app_android.c halo2_cutscene_view */
 
+#include "h2_padmap.h"
 typedef struct { const char *name; int value, lo, hi, step; } Setting;
 /* resolution: 0 = 1x (the Xbox's 640x480 made wider), 1 = match the display (its height over 480: a 720-line phone
  * 1.5x). Only these two: a scale above the screen's own draws pixels it cannot show (the Moto G 5G at 2x: 2133x960
@@ -72,7 +73,9 @@ enum { S_RES, S_FPS, S_SHOWFPS, S_HIRES, S_FOV, S_CROSS, S_BLUR, S_CUT, S_BOT, S
        S_MOUSE, S_MSENS, S_MINV, S_DRAW, S_PROMPTS, S_SMOOTH, S_ANISO,
        S_SPEAKERS, S_REVERB, S_VMASTER, S_VMUSIC, S_VDIALOGUE, S_VEFFECTS, S_VAMBIENT, S_VIBRATION, S_CROUCH, S_ZOOM,
        S_FULL, S_KAI, S_CONSOLES, S_VSYNC, S_WIDE, S_AA, S_COOP,
-       S_MIC, S_MICVOL, S_MICAUTO, S_MICNOISE, S_MICECHO, S_ALL };
+       S_MIC, S_MICVOL, S_MICAUTO, S_MICNOISE, S_MICECHO,
+       S_PAD, S_PADLAST = S_PAD + H2P_COUNT - 1, S_ALL };
+/* pad_*: the player's own controller buttons, in h2_padmap.h's order (the PC's CONTROLLER tab) */
 /* mic_*: the microphone (voice chat; the user, 2026-12-28): off until the player turns it on, 1 always on, 2 push to
  * talk (toolkit usb_xblc.c). */
 /* systemlink_coop: System Link campaign co-op, on as in the Windows build (h2_coop.c); not a row anywhere */
@@ -155,6 +158,19 @@ static Setting s_set[S_ALL] = {
     { "mic_auto", 1, 0, 1, 1 },
     { "mic_noise", 2, 0, 3, 1 },
     { "mic_echo", 1, 0, 1, 1 },         /* Android only: the phone takes its own sound out */
+    { "pad_jump", 0, 0, 15, 1 },
+    { "pad_melee", 1, 0, 15, 1 },
+    { "pad_action", 2, 0, 15, 1 },
+    { "pad_switch", 3, 0, 15, 1 },
+    { "pad_grenade_type", 4, 0, 15, 1 },
+    { "pad_light", 5, 0, 15, 1 },
+    { "pad_fire", 7, 0, 15, 1 },
+    { "pad_grenade", 6, 0, 15, 1 },
+    { "pad_crouch", 8, 0, 15, 1 },
+    { "pad_zoom", 9, 0, 15, 1 },
+    { "pad_score", 14, 0, 15, 1 },
+    { "pad_pause", 15, 0, 15, 1 },
+    { "pad_sticks", 0, 0, 2, 1 },
 };
 #ifndef __ANDROID__
 int app_menu_value(const char *name);
@@ -339,6 +355,13 @@ static void apply(int id, int boot)
     case S_MIC: case S_MICVOL: case S_MICAUTO: case S_MICNOISE: case S_MICECHO:
         xbox_mic_set(s_set[S_MIC].value, s_set[S_MICVOL].value, s_set[S_MICAUTO].value, s_set[S_MICNOISE].value,
                      s_set[S_MICECHO].value);
+        break;
+    case S_PADLAST: default:
+        if (id >= S_PAD && id <= S_PADLAST && (!boot || id == S_PADLAST)) {     /* at the start once, the last of them */
+            int b[H2P_COUNT], i;
+            for (i = 0; i < H2P_COUNT; i++) b[i] = s_set[S_PAD + i].value;
+            h2_padmap_apply(b);
+        }
         break;
     case S_PROMPTS: g_h2_button_prompts = v; break;     /* the next icon drawn is in the new style (h2_buttons.c) */
 #ifndef __ANDROID__
@@ -571,6 +594,9 @@ static int game_may_pause(void)
     const volatile uint8_t *m = (const volatile uint8_t *)g_xbox_mem_offset;
     uint32_t opt;
     int i, local = 0;
+#ifdef H2_DOWNLOADER
+    return 0;                           /* the content downloader: other code at these addresses */
+#endif
     if (!m) return 0;
     opt = *(const volatile uint32_t *)(m + 0x4F3218u);
     /* the game's options live in the Xbox's contiguous memory (0x82D486E0 on Linux, 2026-12-14): the window at
@@ -798,7 +824,7 @@ static int voice_on(void)
 /* "name=value,lo,hi,step;..." in menu order */
 JNIEXPORT jstring JNICALL Java_org_halo2recomp_game_MainActivity_nativeSettingsGet(JNIEnv *env, jclass c)
 {
-    char out[1536];
+    char out[3072];
     size_t n = 0;
     int i;
     (void)c;
@@ -819,6 +845,9 @@ JNIEXPORT jstring JNICALL Java_org_halo2recomp_game_MainActivity_nativeSettingsG
                 n += (size_t)snprintf(out + n, sizeof out - n, "%s=%d,%d,%d,%d;", s_set[i].name, s_set[i].value,
                                       s_set[i].lo, s_set[i].hi, s_set[i].step);
     }
+    for (i = S_PAD; i <= S_PADLAST && n < sizeof out; i++)
+        n += (size_t)snprintf(out + n, sizeof out - n, "%s=%d,%d,%d,%d;", s_set[i].name, s_set[i].value,
+                              s_set[i].lo, s_set[i].hi, s_set[i].step);
     return (*env)->NewStringUTF(env, out);
 }
 

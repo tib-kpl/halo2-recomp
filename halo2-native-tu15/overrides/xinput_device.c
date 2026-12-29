@@ -32,6 +32,10 @@
 void h2_mouse_pad_begin(void);
 void h2_mouse_pad_end(unsigned short *buttons, unsigned char *analog);
 extern int halo2_overlay_active(void);
+/* src/h2_padmap.c, set by the game once its settings are read (the downloader has none): the player's own controller
+ * buttons, and the keys turned round for the profile's Thumbsticks and Button Layout */
+void (*xbox_input_pad_map)(DWORD port, XBOX_INPUT_STATE *s);
+void (*xbox_input_key_map)(XBOX_INPUT_STATE *s);
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -169,6 +173,7 @@ static void keyboard_merge(XBOX_INPUT_STATE *pState)
 
     if (!xbox_InputKeyboardPoll(&kb))
         return;
+    if (xbox_input_key_map) xbox_input_key_map(&kb);
     pState->Gamepad.wButtons |= kb.Gamepad.wButtons;
     for (i = 0; i < 8; i++)
         if (kb.Gamepad.bAnalogButtons[i] > pState->Gamepad.bAnalogButtons[i])
@@ -502,6 +507,7 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
             int kb;
             memset(pState, 0, sizeof *pState);
             kb = xbox_InputKeyboardPoll(pState);
+            if (kb && xbox_input_key_map) xbox_input_key_map(pState);
             if (mkb_merge(dwPort, pState))
                 g_controller_connected[dwPort] = TRUE;
             h2_mouse_pad_end(&pState->Gamepad.wButtons, pState->Gamepad.bAnalogButtons);
@@ -522,6 +528,11 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
         InterlockedExchange(&g_h2_input_kind, pad_kind(dwPort));
     else if (dwPort == 0)
         note_keyboard();
+    if (xbox_input_pad_map) {
+        if (pState->Gamepad.wButtons & XBOX_GAMEPAD_BACK)      /* BACK + START is our menu's, whatever they do in the game */
+            pState->Gamepad.wButtons &= (WORD)~XBOX_GAMEPAD_START;
+        xbox_input_pad_map(dwPort, pState);
+    }
     if (dwPort == 0)
         keyboard_merge(pState);
 

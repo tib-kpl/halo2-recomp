@@ -47,11 +47,13 @@ void ui_button(HDC dc, const UiFonts *f, const RECT *r, const char *text, int se
  * page's icon large on a dial, and the help box for the selected setting (its name, what it does, and why it
  * can't be changed now or that it takes effect at the next start). */
 enum { UI_ICON_DISPLAY, UI_ICON_GRAPHICS, UI_ICON_GAMEPLAY, UI_ICON_NETWORK, UI_ICON_CONTROLS, UI_ICON_EXTRAS,
-       UI_ICON_LIVE, UI_ICON_AUDIO };
+       UI_ICON_LIVE, UI_ICON_AUDIO, UI_ICON_KEYS };
 void ui_icon(HDC dc, int icon, int cx, int cy, int size, int width, COLORREF c);
 void ui_tabs(HDC dc, const UiFonts *f, const RECT *strip, const char *const *tabs, const int *icons, int n,
              int active, int focused, int hover, RECT *rects);
 void ui_art_panel(HDC dc, const UiFonts *f, const RECT *r, int icon, const char *title);
+/* A warning no one should miss: an orange box, its title and text in bold. */
+void ui_warn_box(HDC dc, const UiFonts *f, const RECT *r, const char *title, const char *text);
 void ui_help_box(HDC dc, const UiFonts *f, const RECT *r, const char *title, const char *text, const char *why_off,
                  int next_start);
 /* A progress bar: a dark box filled to permille/1000 (none when < 0), text in the middle (text_c 0: white). */
@@ -87,6 +89,7 @@ typedef struct {
     const char *opt_val[UI_MOUSE_ROWS];
     int opt_flags[UI_MOUSE_ROWS];    /* UI_ROW_* */
     const char *button;              /* a button under the mouse rows (row kb_action_count + UI_MOUSE_ROWS); NULL: none */
+    const char *button2;             /* another beside it (the row after that); NULL: none */
 } UiControls;
 int ui_controls_rows(void);
 int ui_controls(HDC dc, const UiFonts *f, const RECT *area, const UiControls *c, UiHit *hits, int max);

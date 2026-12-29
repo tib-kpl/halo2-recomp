@@ -642,6 +642,8 @@ static RECOMP_TLS uint32_t g_thread_obj_va;
 
 static void ke_shadow_insert(uint32_t guest_va, HANDLE host);
 static void ke_shadow_remove(uint32_t guest_va);
+static void ke_shadow_borrow(uint32_t guest_va, HANDLE host);
+static void ob_event_bodies_forget(uint32_t token);
 
 static void thobj_lock(void)
 {
@@ -1079,6 +1081,7 @@ static void bridge_NtClose(void)
 
     bridge_forget_async_handle(raw_handle);
     thobj_detach_token(raw_handle);
+    ob_event_bodies_forget(raw_handle);
 
     /* Close real handles but skip fake/synthetic ones */
     if (raw_handle && raw_handle != 0xDEAD0001u && raw_handle != 0xBEEF0010u) {
@@ -1926,13 +1929,19 @@ static void launch_handoff(const char *xbe_path, uint32_t page)
      * type 1, no path) restarts as a new process from the server's restart loop (Docker's restart policy,
      * the tablet's h2run.sh). Leave the page in RECOMP_LAUNCH_DIR/LaunchData.bin for that process to read
      * once (bridge init below): without it every start plays the movie again, and a skip relaunches again. */
+    /* Another image (Halo 2's Downloader.xbe and back), or this one by name: the program may start it itself
+     * (xbox_LaunchImage, weak: the Linux game's app_linux.c, the Android app's app_android.c). */
+    extern int xbox_LaunchImage(const char *file) __attribute__((weak));    /* does not return once it starts one */
     const char *dir = getenv("RECOMP_LAUNCH_DIR"), *file = strrchr(xbe_path, ';');
     char data[1024];
+    int self;
     uint8_t buf[0x1000];
     uint32_t i;
     FILE *f;
     file = file ? file + 1 : xbe_path;
-    if (*file && !strstr(file, "default.xbe") && !strstr(file, "DEFAULT.XBE")) return;
+    if (strrchr(file, '\\')) file = strrchr(file, '\\') + 1;
+    self = !*file || !strcasecmp(file, "default.xbe");
+    if (!self && !xbox_LaunchImage) return;
     snprintf(data, sizeof data, "%s/LaunchData.bin", (dir && *dir) ? dir : "SaveData");
     for (i = 0; i < sizeof buf; i++) buf[i] = BRIDGE_MEM8(page + i);
     if (!(f = fopen(data, "wb"))) f = fopen(strcpy(data, "LaunchData.bin"), "wb");     /* no such folder: here */
@@ -1943,6 +1952,10 @@ static void launch_handoff(const char *xbe_path, uint32_t page)
     }
     fclose(f);
     fprintf(stderr, "  [KERNEL] relaunch: launch data left in %s for the next start\n", data);
+    if (xbox_LaunchImage && !xbox_LaunchImage(file) && !self) {        /* "": the console's dashboard */
+        fprintf(stderr, "  [KERNEL] launch of '%s': no program for it\n", file);
+        remove(data);
+    }
 #endif
 }
 
@@ -4606,6 +4619,7 @@ static void bridge_RtlNtStatusToDosError(void)
     case 0xC0000022: g_eax = 5; break;          /* STATUS_ACCESS_DENIED → ERROR_ACCESS_DENIED */
     case 0xC0000008: g_eax = 6; break;          /* STATUS_INVALID_HANDLE → ERROR_INVALID_HANDLE */
     case 0xC0000017: g_eax = 8; break;          /* STATUS_NO_MEMORY → ERROR_NOT_ENOUGH_MEMORY */
+    case 0xC000000F: g_eax = 2; break;          /* STATUS_NO_SUCH_FILE: a search that found nothing */
     case 0xC000000D: g_eax = 87; break;         /* STATUS_INVALID_PARAMETER → ERROR_INVALID_PARAMETER */
     /* The informational and warning codes, which are not failures and must
      * not fall through to the generic answer.
@@ -6048,6 +6062,29 @@ static void bridge_IoCreateSymbolicLink(void)
 }
 
 /* ── ObReferenceObjectByHandle (ordinal 246) ─────────────── */
+/* The guest bodies handed out for host handles (see below), one per token. The
+ * handle stays the title's: it is borrowed here, never closed. */
+#define OB_EVENT_BODIES 128
+static struct { uint32_t token, body; HANDLE host; } s_ob_bodies[OB_EVENT_BODIES];
+
+/* The title closes a handle: its body must let go of it first. The number is
+ * free for the next host object from then on, so a body that kept it would
+ * signal -- or, when the token came back, close -- somebody else's object.
+ * That is how a DNS lookup destroyed the event D3D waits on (Downloader.xbe
+ * froze on its first full push buffer after a download). */
+static void ob_event_bodies_forget(uint32_t token)
+{
+    int i;
+
+    for (i = 0; i < OB_EVENT_BODIES; i++) {
+        if (s_ob_bodies[i].body && s_ob_bodies[i].token == token && s_ob_bodies[i].host) {
+            s_ob_bodies[i].host = NULL;
+            ke_shadow_borrow(s_ob_bodies[i].body, NULL);
+            return;
+        }
+    }
+}
+
 static void bridge_ObReferenceObjectByHandle(void)
 {
     /* Xbox: NTSTATUS ObReferenceObjectByHandle(HANDLE Handle, PVOID ObjectType, PVOID* Object)
@@ -6075,27 +6112,26 @@ static void bridge_ObReferenceObjectByHandle(void)
      * reused; a closed handle's token coming back with a new host event
      * re-points it. */
     {
-        static struct { uint32_t token, body; HANDLE host; } objs[128];
         HANDLE host = handle ? bridge_resolve_handle(handle) : NULL;
         uint32_t body = 0;
         int i, free_i = -1;
         if (host) {
-            for (i = 0; i < 128; i++) {
-                if (objs[i].body && objs[i].token == handle) { body = objs[i].body; break; }
-                if (!objs[i].body && free_i < 0) free_i = i;
+            for (i = 0; i < OB_EVENT_BODIES; i++) {
+                if (s_ob_bodies[i].body && s_ob_bodies[i].token == handle) { body = s_ob_bodies[i].body; break; }
+                if (!s_ob_bodies[i].body && free_i < 0) free_i = i;
             }
             if (!body && free_i >= 0 && (body = xbox_HeapAlloc(16, 16)) != 0) {
                 BRIDGE_MEM32(body + 0) = 0x00040000u;      /* Type 0 (event), Size 4 dwords */
                 BRIDGE_MEM32(body + 4) = 0;                /* SignalState */
                 BRIDGE_MEM32(body + 8) = body + 8;         /* empty wait list */
                 BRIDGE_MEM32(body + 12) = body + 8;
-                objs[free_i].token = handle;
-                objs[free_i].body = body;
+                s_ob_bodies[free_i].token = handle;
+                s_ob_bodies[free_i].body = body;
                 i = free_i;
             }
-            if (body && objs[i].host != host) {
-                objs[i].host = host;
-                ke_shadow_insert(body, host);
+            if (body && s_ob_bodies[i].host != host) {
+                s_ob_bodies[i].host = host;
+                ke_shadow_borrow(body, host);
             }
         }
         if (object_ptr) BRIDGE_MEM32(object_ptr) = body;
@@ -8360,6 +8396,34 @@ static void ke_shadow_insert(uint32_t guest_va, HANDLE host)
             guest_va);
     LeaveCriticalSection(&g_ke_shadow_cs);
     CloseHandle(host);
+}
+
+/* Point a guest object at a host handle that somebody else owns, or at none
+ * (host NULL). Unlike ke_shadow_insert, no handle is ever closed here. */
+static void ke_shadow_borrow(uint32_t guest_va, HANDLE host)
+{
+    uint32_t i, slot = KE_SHADOW_SIZE;
+
+    if (!guest_va)
+        return;
+    ke_shadow_init();
+    EnterCriticalSection(&g_ke_shadow_cs);
+    for (i = 0; i < KE_SHADOW_SIZE; i++) {
+        if (g_ke_shadow[i].in_use && g_ke_shadow[i].guest_va == guest_va) {
+            slot = i;
+            break;
+        }
+        if (!g_ke_shadow[i].in_use && slot == KE_SHADOW_SIZE)
+            slot = i;
+    }
+    if (slot < KE_SHADOW_SIZE) {
+        g_ke_shadow[slot].guest_va    = guest_va;
+        g_ke_shadow[slot].host_handle = host;
+        g_ke_shadow[slot].in_use      = 1;
+    } else {
+        fprintf(stderr, "  [KERNEL] Ke shadow table full; dropping VA 0x%08X\n", guest_va);
+    }
+    LeaveCriticalSection(&g_ke_shadow_cs);
 }
 
 /* Look up the host HANDLE for a guest object VA. Returns NULL if not found. */

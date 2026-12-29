@@ -2243,8 +2243,39 @@ static int pull_small_overlap(Surf *s, uint64_t start, uint64_t end)
         return 0;
     {   /* test: RECOMP_GPU_SMALL_READBACK_OLD=1, the readback as before 2026-11-24 (presented, may go async) */
         static int old = -1;
+        static uint8_t *keep;           /* the shadow, then the guest's bytes: what the CPU wrote is where they differ */
+        static size_t keep_size;
+        size_t row = surf_guest_row(s), bytes = row * s->h, i;
+        uint32_t y;
+        int merge = 0;
         if (old < 0) old = getenv("RECOMP_GPU_SMALL_READBACK_OLD") != NULL;
-        return d3d_readback_ex(s->va, old);
+        /* The title wrote into the target after the GPU drew it: the disc downloader's button hints are a glow from the
+         * GPU with the words put in by the CPU, and the readback wiped the words. Those pixels stay the CPU's. */
+        if (s->guest_shadow && s->guest_shadow_bytes == bytes && s->bpp && guest_surface_changed(s) == 1) {
+            if (keep_size < bytes * 2) {
+                uint8_t *p = (uint8_t *)realloc(keep, bytes * 2);
+                if (p) { keep = p; keep_size = bytes * 2; }
+            }
+            if (keep_size >= bytes * 2) {
+                memcpy(keep, s->guest_shadow, bytes);
+                for (y = 0; y < s->h; ++y)
+                    memcpy(keep + bytes + y * row, s_surface_probe + (size_t)y * s->pitch, row);
+                merge = 1;
+            }
+        }
+        if (!d3d_readback_ex(s->va, old))
+            return 0;
+        if (merge && !s->gpu_dirty && s->guest_shadow && s->guest_shadow_bytes == bytes) {
+            for (i = 0; i + s->bpp <= bytes; i += s->bpp)       /* keep = the GPU's pixel, or the CPU's where it wrote */
+                if (!memcmp(keep + i, keep + bytes + i, s->bpp))
+                    memcpy(keep + i, s->guest_shadow + i, s->bpp);
+                else
+                    memcpy(keep + i, keep + bytes + i, s->bpp);
+            checked_write_guest_surface(s, keep, row);
+            s->guest_exact = 0;
+            s->guest_check_gen = 0;     /* the GPU's copy lacks those pixels: the next sync uploads them */
+        }
+        return 1;
     }
 }
 
