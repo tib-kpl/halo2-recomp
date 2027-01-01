@@ -1,5 +1,5 @@
 diff --git a/halo2-native-tu15/android/app/java/org/halo2recomp/game/MainActivity.java b/halo2-native-tu15/android/app/java/org/halo2recomp/game/MainActivity.java
-index e5788a8..16b8bf0 100644
+index 6d11aeb..dbe6dc1 100644
 --- a/halo2-native-tu15/android/app/java/org/halo2recomp/game/MainActivity.java
 +++ b/halo2-native-tu15/android/app/java/org/halo2recomp/game/MainActivity.java
 @@ -80,6 +80,13 @@ public class MainActivity extends SDLActivity {
@@ -20,8 +20,8 @@ index e5788a8..16b8bf0 100644
          return (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
      }
  
--    /* The menu's Display FPS: frames shown per second (the renderer's presents, nativeFrameCount), in the top left
-+    /* The menu's Display FPS: frames shown per second (the renderer's presents, nativeFrameCount), in the top left (by default; drag it with a finger, its place is remembered)
+-    /* The menu's Display FPS, or fps_counter=1 written in settings.txt by hand (any build): frames shown per second (the renderer's presents, nativeFrameCount), in the top left
++    /* The menu's Display FPS, or fps_counter=1 written in settings.txt by hand (any build): frames shown per second (the renderer's presents, nativeFrameCount), in the top left (by default; drag it with a finger, its place is remembered)
       * corner over the game, twice a second. Green at 55 and up, yellow from 28, red below (the PC's debug counter). */
 +    private int mFpsX, mFpsY;   /* where the player wants it; the margins are this kept inside the window (not yet landscape at start) */
 +
