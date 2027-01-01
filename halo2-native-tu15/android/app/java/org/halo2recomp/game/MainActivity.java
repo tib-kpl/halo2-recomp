@@ -115,7 +115,7 @@ public class MainActivity extends SDLActivity {
     private GyroSource mGyro;
     boolean hasGyro() { return mGyro != null && mGyro.present(); }
     @Override protected void onResume() { super.onResume(); if (mGyro != null) mGyro.front(true); }
-    @Override protected void onPause() { if (mGyro != null) mGyro.front(false); super.onPause(); }
+    @Override protected void onPause() { if (mGyro != null) mGyro.front(false); reportText(); super.onPause(); }
 
     /* PREPARING SHADERS (the PC's and Linux's first-start panel): while the starter list's shaders are built the
      * game waits behind this (app_menu.c nativeShaderBuild holds it); PLAY NOW, or B / Back / Start on a pad, lets
@@ -275,12 +275,12 @@ public class MainActivity extends SDLActivity {
         return super.dispatchGenericMotionEvent(ev);
     }
 
-    /* a test build (build_apk.sh, H2_DEBUGGABLE=1): only those have the frame rate display (1.2.7) */
+    /* a test build (build_apk.sh, H2_DEBUGGABLE=1): only those have the menu's Display FPS (1.2.7) */
     boolean isDebugApp() {
         return (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
     }
 
-    /* The menu's Display FPS: frames shown per second (the renderer's presents, nativeFrameCount), in the top left
+    /* The menu's Display FPS, or fps_counter=1 written in settings.txt by hand (any build): frames shown per second (the renderer's presents, nativeFrameCount), in the top left
      * corner over the game, twice a second. Green at 55 and up, yellow from 28, red below (the PC's debug counter). */
     private int mFpsX, mFpsY;   /* where the player wants it; the margins are this kept inside the window (not yet landscape at start) */
 
@@ -347,7 +347,7 @@ public class MainActivity extends SDLActivity {
                 int on, frames;
                 mapsTick();
                 voteTick();
-                try { on = isDebugApp() ? nativeSettingValue("show_fps") : 0; frames = nativeFrameCount(); }
+                try { on = nativeSettingValue("fps_counter") == 1 || (isDebugApp() && nativeSettingValue("show_fps") == 1) ? 1 : 0; frames = nativeFrameCount(); }
                 catch (Throwable t) { on = 0; frames = 0; }
                 if (frames > 60 && !sDriverOk) { sDriverOk = true; VulkanDriver.started(MainActivity.this); }
                 long now = android.os.SystemClock.uptimeMillis();
@@ -435,6 +435,18 @@ public class MainActivity extends SDLActivity {
         i.putExtra("text", t);
         i.putExtra("install", nativeInstallDir());
         startActivityForResult(i, REQ_MAPS);
+    }
+
+    /* the Report a problem page's words (ReportActivity) in the menu's language; kept for when it opens without the game */
+    private String[] reportText() {
+        String[] t = new String[ReportActivity.TEXT.length];
+        for (int k = 0; k < t.length; k++) t[k] = tr(ReportActivity.TEXT[k]);
+        ReportActivity.saveText(this, t);
+        return t;
+    }
+
+    void openReport() {
+        startActivity(new android.content.Intent(this, ReportActivity.class).putExtra("text", reportText()));
     }
 
     void openVoices() {

@@ -67,8 +67,10 @@ ROWS = {
         ('vsync', 'VSync', ONOFF, 1, "Waits for the monitor's refresh, so the picture doesn't tear.", 0),
         ('widescreen', 'Widescreen', [(0, 'Off (4:3)'), (1, 'Auto (monitor)'), (2, '16:9'), (3, '16:10'),
                                       (4, '21:9')], 1, WIDE_HELP, 1),
-        ('frame_rate', 'Frame rate', [(0, '30 fps'), (1, '60 fps')], 0,
-         "60 fps adds a frame between each of the game's own (smooth motion). 30 fps is the Xbox's speed and the "
+        ('borders', 'Borders', ONOFF, 1,
+         "Fills the space that would be black when the picture's shape is not the screen's. For a picture of your own, see README.txt in the game's borders folder.", 0),
+        ('frame_rate', 'Frame rate', [(2, 'Auto'), (1, '60 fps'), (0, '30 fps')], 2,
+         "Auto plays at 60 fps and drops to 30 if this PC can't keep up. 30 fps is the Xbox's speed and the "
          "lightest on battery.", 0),
         ('cutscene_fill', 'Full-screen cutscenes', ONOFF, 1,
          "Cutscenes fill the screen instead of showing the black bars of the Xbox's widescreen picture.", 0)],
@@ -388,6 +390,7 @@ class Settings:
         if have and 0 not in have:
             self.values['language'] = have[0]
         self.load()
+        self.read = dict(self.values)           # save() writes only what was changed here since
 
     def load(self):
         try:
@@ -415,6 +418,11 @@ class Settings:
                 self.values[r[0]] = r[3]
 
     def save(self):
+        # the game's own menu may have saved while this window was open: its changes stay, but for the rows changed here
+        mine, self.kept = {k: v for k, v in self.values.items() if v != self.read.get(k)}, []
+        self.load()
+        self.values.update(mine)
+        self.read = dict(self.values)
         write_whole(self.path, '\n'.join(['%s=%d' % kv for kv in self.values.items()] + self.kept) + '\n')
 
 
@@ -1174,7 +1182,7 @@ class App:
                  EXTRAS: "Your discs' maps and bonus videos.",
                  LIVE: 'Keys and the recovery number are never shown or logged.'}.get(self.page)
             if not s:
-                s = self.t('A running game takes changes made here at its next start. Version %s.') % S.VERSION
+                s = self.t('A running game takes changes saved here at once, the marked ones at its next start. Version %s.') % S.VERSION
         self.wrapped(36, by + 4, room, 34, self.t(s), 13, colour)
 
     # ---- actions ----
@@ -1233,7 +1241,8 @@ class App:
     def save(self):
         try:
             self.settings.save()
-            self.keymap.save()
+            if self.keymap.keys != self.saved[1]:
+                self.keymap.save()
         except OSError as e:
             self.status = self.t('The settings could not be saved: %s') % (e.strerror or e)
             return False

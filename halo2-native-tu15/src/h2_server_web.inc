@@ -17,9 +17,10 @@
  *   GET  /api/catalog                the game's option catalog (setting index, name, values), read in the lobby
  *   GET  /api/values?type=Slayer     a game type's own option values
  *   POST /api/playlist list=         playlist lines, "Type | Map | host | score=N | time=M | o<setting>=<value>"
+ *   POST /api/weapons start= second= set= ban= replace=   the whole playlist's weapons (-1: the game type's own)
  *   POST /api/server                 min_players, start_delay, countdown, host
  *   POST /api/goto i=  /api/skip  /api/start  /api/end
- *   POST /api/kick slot=  /api/ban slot=  /api/unban i=  /api/lock on= /api/shuffle on= /api/vote secs= from=
+ *   POST /api/kick slot=  /api/ban slot=  /api/unban i=  /api/lock on= /api/shuffle on= /api/even on= /api/vote secs= from=
  *   POST /api/say text=              a message on every player's screen (nvlink_say)
  *   GET  /api/log                    the last lines of data\logs\server.log
  *   GET  /api/stats?days=N           the server's history (h2_server_stats.inc), the last N days (0: all)
@@ -419,23 +420,23 @@ static int in_names(const char *list, const char *nm)
     return 0;
 }
 /* The choices: up to three with different maps, not the one just played, none this server lacks, or nobody in the lobby has.
- * [server] vote_from: playlist = its entries; any = any map with any game type; else game types: any map with one of them. */
+ * [server] vote_from: playlist = its entries; any = any map with any game type; teams = any map with any team game type; else game types: any map with one of them. */
 static int vote_pick(void)
 {
     WebLobbyPlayer pl[16];
     char type[H2_VOTE_MAX][48], map[H2_VOTE_MAX][48], leaf[H2_VOTE_MAX][48], from[sizeof s_vote_from], nm[64];
-    int ord[200], n = 0, i, k, m = 0, np = lobby_list(pl, 16), any, nt = 0;
+    int ord[200], n = 0, i, k, m = 0, np = lobby_list(pl, 16), any, teams, nt = 0;
     uint32_t t = 0, e = 0, ty = MEM32(0x52D4A4), ntab = 0, types[200];
     SrvEntry c;
     EnterCriticalSection(&s_list_cs);
     snprintf(from, sizeof from, "%s", s_vote_from);
     LeaveCriticalSection(&s_list_cs);
-    any = !_stricmp(from, "any");
+    any = !_stricmp(from, "any"); teams = !_stricmp(from, "teams");
     if (_stricmp(from, "playlist") && ty && (ntab = MEM32(ty)) <= 200)
         for (i = 0; i < (int)ntab; i++) {
             uint32_t a = ty + 4 + (uint32_t)i * 0x1E4 + 8;
             wide_to_ascii(a, 32, nm, sizeof nm);
-            if (nm[0] && strlen(nm) < sizeof c.type && (any || in_names(from, nm))) types[nt++] = a;
+            if (nm[0] && strlen(nm) < sizeof c.type && (teams ? MEM32(a + 0x44) & 1 : any || in_names(from, nm))) types[nt++] = a;
         }
     if (nt && (t = MEM32(0x4ECC1C)) != 0 && (t = MEM32(t + 0x17C)) != 0 && MEM32(t + 0x10) <= 200) { n = (int)MEM32(t + 0x10); e = MEM32(t + 0x14); }
     if (!e) {
@@ -451,8 +452,12 @@ static int vote_pick(void)
             memset(&c, 0, sizeof c);
             wide_to_ascii(a + 8, 32, nm, sizeof nm);
             snprintf(c.map, sizeof c.map, "%.47s", nm);
-            wide_to_ascii(types[srv_rand() % (unsigned)nt], 32, nm, sizeof nm);
-            snprintf(c.type, sizeof c.type, "%.47s", nm);
+            for (int t2 = 0; t2 < 8; t2++) {            /* another game type on each card, when there are some */
+                wide_to_ascii(types[srv_rand() % (unsigned)nt], 32, nm, sizeof nm);
+                snprintf(c.type, sizeof c.type, "%.47s", nm);
+                for (k = 0; k < m; k++) if (!_stricmp(type[k], c.type)) break;
+                if (k == m) break;
+            }
             snprintf(c.host, sizeof c.host, "%s", s_host_default);
             c.score = s_score_default; c.minutes = s_minutes_default;
         } else {
@@ -548,6 +553,30 @@ static void srv_set_bot_limit(int n, const char *who)
     WritePrivateProfileStringA("server", "bot_limit", v, s_ini);
     srv_log("%s: bot limit %d (bots never fill the lobby past %d players and leave to make room for people)\n", who, n, n);
 }
+/* the bots' difficulty (h2_bot.c): auto, a level, mixed or a list; saved to [server] bot_difficulty and the shared file
+ * (H2_BOT_DIFFICULTY_FILE). Bots in a match draw their level again at once. NULL, or what is wrong with it */
+static const char *srv_set_bot_difficulty(const char *v, const char *who)
+{
+    char words[64];
+    int mask = h2_bot_difficulty_parse(v);
+    if (!mask && _stricmp(v, "auto")) return "not a difficulty: auto, easy, normal, heroic, legendary, mythic, mixed, or levels with commas between";
+    h2_bot_difficulty_set(mask);
+    h2_bot_difficulty_text(mask, words, sizeof words);
+    s_ini_diff = mask;
+    WritePrivateProfileStringA("server", "bot_difficulty", words, s_ini);
+    srv_log("%s: bot difficulty %s (the bots in a match draw their level again now)\n", who, words);
+    if (mask) srv_log(SRV_DIFF_NOTE "\n");
+    return NULL;
+}
+/* even teams on/off (h2_server.c, even_tick), saved to [server] even_teams */
+static void srv_set_even(int on, const char *who)
+{
+    on = on ? 1 : 0;
+    if (on == s_even_teams) return;
+    s_even_teams = on;
+    WritePrivateProfileStringA("server", "even_teams", on ? "1" : "0", s_ini);
+    srv_log("%s: even teams %s\n", who, on ? "on: in team games who joins goes to the smaller team" : "off: players pick their own team");
+}
 /* playlist shuffle on/off (from the next match on), saved to [server] shuffle */
 static void srv_set_shuffle(int on, const char *who)
 {
@@ -576,8 +605,27 @@ static void srv_set_vote(int secs, const char *from, const char *who)
         LeaveCriticalSection(&s_list_cs);
         WritePrivateProfileStringA("server", "vote_from", s_vote_from, s_ini);
         srv_log("%s: the map vote offers: %s\n", who, !_stricmp(s_vote_from, "playlist") ? "entries of the playlist"
-                : !_stricmp(s_vote_from, "any") ? "any map, any game type" : s_vote_from);
+                : !_stricmp(s_vote_from, "any") ? "any map, any game type"
+                : !_stricmp(s_vote_from, "teams") ? "any map, any team game type" : s_vote_from);
     }
+}
+/* the whole playlist's weapons (-1: the game type's own); saved to [server], used from the next match on */
+static void srv_set_weapons(int start, int second, int set, const char *ban, const char *replace, const char *who)
+{
+    char t[400];
+    s_def_start = weap_start_name(start)[0] ? start : -1;
+    s_def_second = weap_start_name(second)[0] ? second : -1;
+    s_def_set = set >= 0 && set < N_WSET && s_wset[set] ? set : -1;
+    s_def_ban = weap_ban(ban);
+    WritePrivateProfileStringA("server", "start_weapon", weap_start_name(s_def_start), s_ini);
+    WritePrivateProfileStringA("server", "second_weapon", weap_start_name(s_def_second), s_ini);
+    WritePrivateProfileStringA("server", "map_weapons", s_def_set >= 0 ? s_wset[s_def_set] : "", s_ini);
+    weap_ban_text(s_def_ban, t, sizeof t);
+    WritePrivateProfileStringA("server", "ban_weapons", t, s_ini);
+    if (replace[0]) { ban_replace_set(replace); WritePrivateProfileStringA("server", "ban_replace", ban_replace_name(), s_ini); }
+    srv_log("%s: weapons for the playlist: start %s, second %s, on the map %s, banned: %s (in their place: %s)\n", who,
+            s_def_start >= 0 ? weap_start_name(s_def_start) : "the game type's own", s_def_second >= 0 ? weap_start_name(s_def_second) : "the game type's own",
+            s_def_set >= 0 ? s_wset[s_def_set] : "the game type's own", t[0] ? t : "none", ban_replace_name());
 }
 static void srv_settings(int mp, int sd, int cd, const char *host, const char *who)
 {
@@ -1116,6 +1164,11 @@ static void entry_line(const SrvEntry *e, char *out, int n)
     if (e->score >= 0) o += snprintf(out + o, n - o, " | score=%d", e->score);
     if (e->minutes >= 0) o += snprintf(out + o, n - o, " | time=%d", e->minutes);
     for (k = 0; k < e->opt_n && o < n - 16; k++) o += snprintf(out + o, n - o, " | o%d=%d", e->opt_idx[k], e->opt_val[k]);
+    if (e->ban_set && o < n - 16) {
+        char b[400];
+        weap_ban_text(e->ban, b, sizeof b);
+        snprintf(out + o, n - o, " | ban=%s", b);
+    }
 }
 static void api_state(Sb *b)
 {
@@ -1129,6 +1182,19 @@ static void api_state(Sb *b)
          s_locked ? "true" : "false", (long)s_after_at, (long)(s_cur_screen == 14 && !s_start_done ? s_enough_at : -1));
     sb_f(b, "\"vote\":%d,\"voting\":%d,\"vote_from\":", s_vote_secs, s_vote_st == VOTE_ON);
     sb_j(b, s_vote_from);
+    {   /* the whole playlist's weapons, and the names to choose from */
+        char t[400];
+        int k;
+        weap_ban_text(s_def_ban, t, sizeof t);
+        sb_f(b, ",\"weapons\":{\"start\":%d,\"second\":%d,\"set\":%d,\"ban\":", s_def_start, s_def_second, s_def_set);
+        sb_j(b, t);
+        sb_s(b, ",\"replace\":"); sb_j(b, ban_replace_name());
+        sb_s(b, "},\"weapon_names\":[");
+        for (k = 0; k < N_WEAP; k++) { sb_f(b, "%s[%d,%d,", k ? "," : "", s_weap[k].start, s_weap[k].bits != 0); sb_j(b, s_weap[k].name); sb_s(b, "]"); }
+        sb_s(b, "],\"weapon_sets\":[");
+        for (k = 0; k < N_WSET; k++) if (s_wset[k]) { sb_f(b, "%s[%d,", k ? "," : "", k); sb_j(b, s_wset[k]); sb_s(b, "]"); }
+        sb_s(b, "]");
+    }
     sb_s(b, ",");
     if (s_voted) {                              /* the vote chose something that is not in the playlist */
         SrvEntry e;
@@ -1136,8 +1202,14 @@ static void api_state(Sb *b)
         sb_s(b, "\"now\":{\"type\":"); sb_j(b, e.type);
         sb_s(b, ",\"map\":"); sb_j(b, e.map); sb_s(b, "},");
     }
-    sb_f(b, "\"tray\":%d,\"shuffle\":%d,\"min_players\":%d,\"start_delay\":%d,\"countdown\":%d,\"bots\":%d,\"bot_limit\":%d,\"bots_now\":%u,\"host\":",
-         web_has_tray(), s_shuffle, s_min_players, s_start_delay, s_countdown, s_bots, s_bot_limit, local_players() - 1);
+    {
+        char diff[64];
+        h2_bot_difficulty_text(g_h2_bot_difficulty, diff, sizeof diff);
+        sb_s(b, "\"bot_difficulty\":"); sb_j(b, diff);
+        sb_f(b, ",\"bot_difficulty_shared\":%d,", h2_bot_difficulty_file() ? 1 : 0);
+    }
+    sb_f(b, "\"tray\":%d,\"shuffle\":%d,\"even_teams\":%d,\"min_players\":%d,\"start_delay\":%d,\"countdown\":%d,\"bots\":%d,\"bot_limit\":%d,\"bots_now\":%u,\"host\":",
+         web_has_tray(), s_shuffle, s_even_teams, s_min_players, s_start_delay, s_countdown, s_bots, s_bot_limit, local_players() - 1);
     sb_j(b, s_host_default);
     {
         /* names: saved ones (used at the next start) and the one the server plays as now */
@@ -1535,6 +1607,11 @@ static void handle(SOCKET c, WebReq *q)
             if (!n) { reply_json(c, 400, "{\"error\":\"no valid entries (each line: Type | Map ...)\"}"); return; }
             srv_log("web: playlist saved (%d entries)\n", n);
             snprintf(msg, sizeof msg, "{\"ok\":true,\"entries\":%d}", n);
+        } else if (!strcmp(path, "/api/weapons")) {
+            char ban[400], rep[48];
+            form_get(body, "ban", ban, sizeof ban);
+            if (!form_get(body, "replace", rep, sizeof rep)) rep[0] = 0;
+            srv_set_weapons(form_int(body, "start", -1), form_int(body, "second", -1), form_int(body, "set", -1), ban, rep, "web");
         } else if (!strcmp(path, "/api/server")) {
             char host[16];
             srv_settings(form_int(body, "min_players", s_min_players), form_int(body, "start_delay", s_start_delay),
@@ -1598,9 +1675,21 @@ static void handle(SOCKET c, WebReq *q)
             n = nvlink_say(text);
             srv_log("web: message to %d machine(s): %s\n", n, text);
             snprintf(msg, sizeof msg, "{\"ok\":true,\"sent\":%d}", n);
+        } else if (!strcmp(path, "/api/bot_difficulty")) {
+            /* level= auto, easy .. mythic, mixed, or levels with commas between */
+            char lv[64], e[200];
+            const char *err;
+            form_get(body, "level", lv, sizeof lv);
+            if ((err = srv_set_bot_difficulty(lv, "web")) != NULL) {
+                snprintf(e, sizeof e, "{\"error\":\"%s\"}", err);
+                reply_json(c, 400, e);
+                return;
+            }
         } else if (!strcmp(path, "/api/shuffle")) {
             /* on=1: the playlist in a random order (from the next match on); on=0: top to bottom */
             srv_set_shuffle(form_int(body, "on", 0), "web");
+        } else if (!strcmp(path, "/api/even")) {
+            srv_set_even(form_int(body, "on", 0), "web");
         } else if (!strcmp(path, "/api/vote")) {
             char from[sizeof s_vote_from];
             form_get(body, "from", from, sizeof from);
@@ -1821,3 +1910,11 @@ static int h2_server_web_set_password_from(const char *pw, const char *where)
 }
 int h2_server_web_set_password(const char *pw) { return h2_server_web_set_password_from(pw, "the tray"); }
 #include "h2_server_stats.inc"   /* the history behind the Statistics view */
+/* the machines of the people in the lobby (wait_tell) */
+static int lobby_macs(uint8_t macs[16][6])
+{
+    WebLobbyPlayer pl[16];
+    int k = lobby_list(pl, 16), i, n = 0;
+    for (i = 0; i < k; i++) if (!pl[i].self && id_mac(pl[i].id, macs[n])) n++;
+    return n;
+}

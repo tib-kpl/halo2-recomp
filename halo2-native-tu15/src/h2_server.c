@@ -21,6 +21,7 @@
  * Guest calls run only on the game thread (registers are thread-local): h2_server_frame() is called from the
  * network update (sub_0006EDF0 entry). The menu walk only presses buttons, from its own thread. */
 #include <windows.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -49,7 +50,7 @@
 #include "h2_embed_webui.h"
 #include "h2_embed_profile.h"
 
-extern volatile LONG g_h2_screen_id, g_h2_screen_seq;   /* h2_diag.c */
+extern volatile LONG g_h2_screen_id, g_h2_screen_seq, g_h2_screen_prev;   /* h2_diag.c */
 extern void (*g_usb_gamepad_report_filter)(int pad, uint8_t *report);
 void sub_00194EE5(void);
 void sub_00194F1B(void);
@@ -64,6 +65,8 @@ typedef struct {
     int score, minutes, opt_n;
     short opt_idx[SRV_MAX_OPTS];
     int opt_val[SRV_MAX_OPTS];
+    int ban_set;                /* ban= is there: these weapons, in place of [server] ban_weapons */
+    uint32_t ban;               /* the weapons that never lie on the map, bits of the game's weapon list */
 } SrvEntry;
 static CRITICAL_SECTION s_list_cs;   /* s_list: the web page can replace it while the game thread reads it */
 
@@ -101,8 +104,143 @@ static void vote_from_set(const char *v)
     s_vote_from[o] = 0;
     if (!o) snprintf(s_vote_from, sizeof s_vote_from, "playlist");
 }
+/* [server] even_teams=1: in team games the server puts the players who join on the smaller of red and blue (even_tick) */
+static int s_even_teams;
 /* the vote chose something that is not in the playlist: it is played in place of s_list[s_list_at] (s_list_cs) */
 static volatile LONG s_voted;
+/* Weapons (GitHub issue #95): for the whole playlist, [server] start_weapon, second_weapon, map_weapons and ban_weapons;
+ * an entry's own o89, o94, o83 (or start=, second=, weapons=) and ban= go first. The first three are the game's own
+ * settings, with the game's own values. Where the map would place a banned weapon, another lies (h2_server_weapon_place,
+ * gen patch 72; [server] ban_replace): only the host places a map's weapons, so it holds for every player, real consoles too. */
+#define OPT_MAP_WEAPONS 83
+#define OPT_START_WEAPON 89
+#define OPT_SECOND_WEAPON 94
+static const struct { const char *name; int start; uint32_t bits; } s_weap[] = {   /* start: the value of o89 / o94 */
+    { "Battle Rifle", 3, 1u << 3 }, { "Magnum", 4, 1u << 0 }, { "SMG", 5, 1u << 1 }, { "Shotgun", 9, 1u << 2 },
+    { "Sniper Rifle", 10, 1u << 4 }, { "Rocket Launcher", 8, 1u << 5 | 1u << 15 }, { "Plasma Pistol", 6, 1u << 6 },
+    { "Plasma Rifle", 7, 1u << 7 }, { "Brute Plasma Rifle", 18, 1u << 8 }, { "Needler", 12, 1u << 9 },
+    { "Carbine", 13, 1u << 10 }, { "Beam Rifle", 14, 1u << 13 }, { "Brute Shot", 11, 1u << 12 },
+    { "Energy Sword", 17, 1u << 14 }, { "Sentinel Beam", 19, 1u << 16 },
+    { "Map Default", 0, 0 }, { "None", 1, 0 }, { "Random", 2, 0 },
+};
+static const char *const s_wset[] = { "Map Default", "None", "Rockets", "Shotguns", "Swords", "Brute Shots", "Halo Classic",
+    "New Classic", "Heavy Weapons", "All Duals", "No Duals", "Rifles", "Sniping", "No Sniping", "Pistols", "Plasma", "Human",
+    "Covenant", NULL, "Random Set" };
+#define N_WEAP ((int)(sizeof s_weap / sizeof s_weap[0]))
+#define N_WSET ((int)(sizeof s_wset / sizeof s_wset[0]))
+static int s_def_start = -1, s_def_second = -1, s_def_set = -1;    /* -1: the game type's own */
+static uint32_t s_def_ban;
+#define BAN_AUTO (-1)               /* the nearest weapon that is allowed */
+#define BAN_EMPTY (-2)              /* the place stays empty */
+static int s_ban_replace = BAN_AUTO;        /* or a number in the game's weapon list */
+static volatile LONG s_ban_now;     /* the match's (do_setup) */
+static void trim(char *s);
+static void srv_log(const char *fmt, ...);
+/* the same letters and digits: "battle rifle", "Battle Rifle" and "battle_rifle" are one */
+static int weap_same(const char *a, const char *b)
+{
+    for (;;) {
+        while (*a && !isalnum((unsigned char)*a)) a++;
+        while (*b && !isalnum((unsigned char)*b)) b++;
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return 0;
+        if (!*a) return 1;
+        a++; b++;
+    }
+}
+static int weap_start(const char *v)    /* a name or a number; -1: neither */
+{
+    int i;
+    for (i = 0; i < N_WEAP; i++) if (weap_same(v, s_weap[i].name)) return s_weap[i].start;
+    if (isdigit((unsigned char)*v)) for (i = 0; i < N_WEAP; i++) if (s_weap[i].start == atoi(v)) return atoi(v);
+    return -1;
+}
+static int weap_set(const char *v)
+{
+    int i;
+    for (i = 0; i < N_WSET; i++) if (s_wset[i] && weap_same(v, s_wset[i])) return i;
+    return isdigit((unsigned char)*v) && atoi(v) < N_WSET && s_wset[atoi(v)] ? atoi(v) : -1;
+}
+static uint32_t weap_ban(const char *v)     /* names with commas between; an unknown one is logged */
+{
+    char t[48];
+    uint32_t m = 0;
+    while (*v) {
+        size_t n = strcspn(v, ",");
+        int i;
+        snprintf(t, sizeof t, "%.*s", (int)(n < 47 ? n : 47), v);
+        trim(t);
+        for (i = 0; i < N_WEAP && !weap_same(t, s_weap[i].name); i++) ;
+        if (i < N_WEAP) m |= s_weap[i].bits;
+        else if (t[0]) srv_log("weapons: \"%s\" is not a weapon's name: not banned\n", t);
+        v += n;
+        if (*v) v++;
+    }
+    return m;
+}
+static void weap_ban_text(uint32_t m, char *out, int n)
+{
+    int i, o = 0;
+    out[0] = 0;
+    for (i = 0; i < N_WEAP; i++)
+        if (s_weap[i].bits & m) o += snprintf(out + o, o < n ? (size_t)(n - o) : 0, "%s%s", o ? ", " : "", s_weap[i].name);
+}
+static const char *weap_start_name(int v)
+{
+    int i;
+    for (i = 0; i < N_WEAP; i++) if (s_weap[i].start == v) return s_weap[i].name;
+    return "";
+}
+/* the match's weapons, on the map and in hands, a few seconds after its start: what the settings above came to */
+static void weapons_log(uint32_t size, uint32_t hw, uint32_t data)
+{
+    uint32_t ui = MEM32(0x4ECC1C), tags = MEM32(0x4F0414), g, list, i, obj;
+    int count[32] = { 0 }, k, n, o = 0;
+    char out[600] = "";
+    if (!ui || !tags || !data || hw > 0x4000) return;
+    g = MEM32(tags + (MEM32(ui + 0x16C) & 0xFFFF) * 16 + 8);        /* the multiplayer globals, as sub_0015D060 finds them */
+    if (!g || !(g = MEM32(g + 0xC)) || !(list = MEM32(g + 0x6C)) || (n = (int)MEM32(g + 0x68)) > 32) return;
+    for (i = 0; i < hw; i++)
+        if (MEM16(data + i * size) && MEM8(data + i * size + 3) == 2 && (obj = MEM32(data + i * size + 8)) != 0)
+            for (k = 0; k < n; k++) if (MEM32(list + (uint32_t)k * 8 + 4) == MEM32(obj)) { count[k]++; break; }
+    for (i = 0; i < (uint32_t)N_WEAP; i++) {
+        int c = 0;
+        for (k = 0; k < 32; k++) if (s_weap[i].bits >> k & 1) c += count[k];
+        if (c && o < (int)sizeof out - 40) o += snprintf(out + o, sizeof out - (size_t)o, "%s%d %s", o ? ", " : "", c, s_weap[i].name);
+    }
+    srv_log("match: weapons on the map and in hands: %s\n", out[0] ? out : "none");
+}
+/* asked for each weapon the map would place (gen patch 72, sub_0015D060): its number in the game's weapon list, -1 none;
+ * the answer lies there. A banned weapon's place goes to the first allowed one of its row: the same kind, mostly the
+ * other side's (the pairs the game's own Human and Covenant sets swap), then others as strong. */
+uint32_t h2_server_weapon_place(uint32_t i)
+{
+    static const signed char next[17][7] = {
+        { 6, 1, 7, 9, 8, 3, 10 }, { 7, 8, 9, 0, 6, 3, 10 }, { 14, 12, 3, 10, 1, 7, -1 },    /* magnum, SMG, shotgun */
+        { 10, 1, 7, 9, 0, 6, 8 }, { 13, 3, 10, 12, 1, 7, -1 }, { 12, 2, 14, 4, 13, 3, 10 }, /* battle rifle, sniper, rockets */
+        { 0, 1, 7, 9, 8, 3, 10 }, { 1, 8, 9, 6, 0, 10, 3 }, { 7, 1, 9, 6, 0, 10, 3 },       /* plasma pistol, plasma rifle, brute's */
+        { 1, 7, 8, 0, 6, 10, 3 }, { 3, 9, 7, 1, 6, 0, 8 }, { -1, -1, -1, -1, -1, -1, -1 },  /* needler, carbine */
+        { 5, 2, 14, 3, 10, 1, 7 }, { 4, 10, 3, 12, 1, 7, -1 }, { 2, 12, 3, 10, 1, 7, -1 },  /* brute shot, beam rifle, sword */
+        { 12, 2, 14, 4, 13, 3, 10 }, { 13, 4, 7, 1, 10, 3, -1 } };                          /* rockets again, sentinel beam */
+    uint32_t ban = (uint32_t)s_ban_now;
+    int k, to = s_ban_replace;
+    if (i >= 17 || !(ban >> i & 1) || to == BAN_EMPTY) return i < 32 && (ban >> i & 1) ? 0xFFFFFFFFu : i;
+    if (to >= 0 && !(ban >> to & 1)) return (uint32_t)to;
+    for (k = 0; k < 7; k++) if ((to = next[i][k]) >= 0 && !(ban >> to & 1)) return (uint32_t)to;
+    return 0xFFFFFFFFu;
+}
+static void ban_replace_set(const char *v)
+{
+    int i, k;
+    s_ban_replace = weap_same(v, "none") || weap_same(v, "empty") ? BAN_EMPTY : BAN_AUTO;
+    for (i = 0; i < N_WEAP; i++)
+        if (s_weap[i].bits && weap_same(v, s_weap[i].name)) for (k = 0; k < 17; k++) if (s_weap[i].bits >> k & 1) { s_ban_replace = k; return; }
+}
+static const char *ban_replace_name(void)
+{
+    int i;
+    for (i = 0; s_ban_replace >= 0 && i < N_WEAP; i++) if (s_weap[i].bits >> s_ban_replace & 1) return s_weap[i].name;
+    return s_ban_replace == BAN_EMPTY ? "None" : "Auto";
+}
 static SrvEntry s_voted_e;
 static void entry_now(SrvEntry *e)
 {
@@ -128,11 +266,15 @@ static int srv_next_entry(void)
     return s_order[s_order_i];
 }
 static int s_join;           /* [server] join=1: a client with bots, not a host */
+static int s_join_team = -1; /* [server] join_team=red|blue: with join=1, this PC's players go to that team in the lobby
+                              * (the host only evens out its own bots, and joined players start on red); -1: left alone */
 static int s_trace_player;   /* dev: [server] trace_player=1 */
 static volatile LONG s_team_game;   /* the playlist entry is a team game (variant flags +0x48 bit 0) */
 static int s_bots;           /* [server] bots=0..4: bot players on this PC (pads 2-4; 4 = the server's own player too) */
 static int s_bot_limit = 16; /* [server] bot_limit=2..16: bots fill the lobby up to this many players and leave to make
                               * room for people (the server's own player counts; one seat is always kept free) */
+static int s_ini_diff;        /* [server] bot_difficulty as server.ini holds it (the levels' bits): a new value from
+                               * H2_BOT_DIFFICULTY_FILE is written there too (h2_server_frame) */
 
 /* ---- log: the game log ([SERVER] lines) and data\logs\server.log ---- */
 static CRITICAL_SECTION s_log_cs;
@@ -316,6 +458,14 @@ static void trim(char *s)
  * change single keys, which keeps these comments. A file from before: its values, the playlist and any key or
  * section this list does not know are kept as they were. */
 #define SRV_INI_MARK "; Halo 2 Recomp dedicated server settings"
+extern volatile int g_h2_bot_difficulty;   /* h2_bot.c: [server] bot_difficulty (the levels' bits; 0 = auto) */
+int h2_bot_difficulty_parse(const char *v);
+void h2_bot_difficulty_text(int mask, char *out, size_t n);
+const char *h2_bot_difficulty_file(void);
+int h2_bot_difficulty_follow(int now);
+void h2_bot_difficulty_set(int mask);
+/* said wherever a server's bots leave auto (the user, 2026-12-29) */
+#define SRV_DIFF_NOTE "On a fixed level the bots stop learning to fight: their skill does not grow until this is auto again. What they have learned is kept."
 typedef struct { const char *sec, *key, *def, *help; } SrvIniKey;
 static const SrvIniKey s_ini_keys[] = {
     { "server", "enabled", "1", "1: this install is a dedicated server. Leave it at 1." },
@@ -328,13 +478,40 @@ static const SrvIniKey s_ini_keys[] = {
                                      "; bots' names, and name stays the game's name in the System Link game list)." },
     { "server", "bots", "0", "Bot players on this machine, 0-4 (with 4 the server's own player is a bot too)." },
     { "server", "bot_limit", "16", "No more bots join once the lobby has this many players (2-16)." },
+    { "server", "bot_difficulty", "auto", "The bots' skill: auto (each PC's level goes up while humans out-score the bots\n"
+                                          "; and down slowly while the bots win), easy, normal, heroic, legendary, mythic\n"
+                                          "; (past what a person can do: faster reactions and turns), mixed (easy to\n"
+                                          "; mythic), or a list such as heroic,legendary,mythic: each bot draws one of\n"
+                                          "; the listed levels at every match start, and again at once when this changes\n"
+                                          "; NOTE: on anything but auto the bots stop learning to fight. Their skill does\n"
+                                          "; not grow until this is auto again. What they have learned is kept.\n"
+                                          "; (the console's set bot_difficulty, the web page). H2_BOT_DIFFICULTY_FILE\n"
+                                          "; shares it with the game and other servers on this PC: that file wins." },
     { "server", "shuffle", "0", "1: play the playlist in a random order." },
     { "server", "vote", "15", "After a match the players vote between three maps of the playlist for this many seconds\n"
                               "; (5-60). 0: no vote, the playlist goes on by itself. Players need 1.2.7 or later to vote." },
     { "server", "vote_from", "playlist", "What the vote offers. playlist: entries of the playlist. any: any map with any game\n"
-                                         "; type. Or game types, comma-separated (Slayer, Team Slayer): any map with one of them." },
+                                         "; type. teams: any map with any team game type. Or game types, comma-separated (Slayer,\n"
+                                         "; Team Slayer): any map with one of them." },
+    { "server", "even_teams", "0", "1: in team games each player who joins goes to the smaller of the red and blue teams, and\n"
+                                   "; the teams are evened out in the lobby. Nobody is moved during a match. 0: players start\n"
+                                   "; on red and pick their own team." },
+    { "server", "start_weapon", "", "The weapon players start with, on every map of the playlist: Battle Rifle, Magnum, SMG,\n"
+                                    "; Shotgun, Sniper Rifle, Rocket Launcher, Plasma Pistol, Plasma Rifle, Brute Plasma\n"
+                                    "; Rifle, Needler, Carbine, Beam Rifle, Brute Shot, Energy Sword, Sentinel Beam, Random or\n"
+                                    "; Map Default. Empty: the game type's own. One map: start=SMG in its playlist line." },
+    { "server", "second_weapon", "", "The second weapon, the same names, or None. One map: second=." },
+    { "server", "map_weapons", "", "The game's own weapon sets: Map Default, None, Rockets, Shotguns, Swords, Brute Shots,\n"
+                                   "; Halo Classic, New Classic, Heavy Weapons, All Duals, No Duals, Rifles, Sniping,\n"
+                                   "; No Sniping, Pistols, Plasma, Human, Covenant, Random Set. One map: weapons=." },
+    { "server", "ban_weapons", "", "Weapons that never lie on the map, comma-separated (Rocket Launcher, Energy Sword). One\n"
+                                   "; map: ban=, and ban= with nothing after it allows them all there." },
+    { "server", "ban_replace", "auto", "What lies in a banned weapon's place. auto: the nearest allowed weapon (Carbine for a\n"
+                                       "; Battle Rifle, Beam Rifle for a Sniper Rifle). A weapon's name: always that. none: nothing." },
     { "server", "score", "-1", "Score to win, for playlist entries without score= (-1: the game type's own)." },
     { "server", "time", "-1", "Time limit in minutes, for entries without time= (-1: the game type's own, 0: none)." },
+    { "server", "join_team", "", "With join=1 (this PC joins another server's lobby with its bots instead of hosting):\n"
+                                 "; red or blue puts this PC's players on that team in team games. Empty: left alone." },
     { "server", "peers", "", "Players' addresses over a VPN (Tailscale, ZeroTier, NetBird), which does not carry\n"
                              "; the LAN broadcast: host or host:port, comma-separated. Empty: only the LAN and\n"
                              "; players heard from." },
@@ -476,6 +653,7 @@ static void load_config(void)
         vote_from_set(v);
         LeaveCriticalSection(&s_list_cs);
     }
+    s_even_teams = GetPrivateProfileIntA("server", "even_teams", 0, s_ini) ? 1 : 0;
     s_countdown = GetPrivateProfileIntA("server", "countdown", 10, s_ini);
     s_score_default = GetPrivateProfileIntA("server", "score", -1, s_ini);
     s_minutes_default = GetPrivateProfileIntA("server", "time", -1, s_ini);
@@ -483,14 +661,47 @@ static void load_config(void)
     /* [server] join=1 (dev, 2026-12-08: the user's Origin bots play on the Unraid server): this PC joins the first
      * System Link game listed instead of hosting; its bots (bots=4: its own player too) play there. H2_TEST_JOIN=1 too. */
     s_join = GetPrivateProfileIntA("server", "join", 0, s_ini) || getenv("H2_TEST_JOIN");
+    {   /* [server] join_team=red|blue (or 0|1): this PC's players ask for that team in the host's lobby */
+        char v[16];
+        GetPrivateProfileStringA("server", "join_team", "", v, sizeof v, s_ini);
+        s_join_team = !_stricmp(v, "red") || !strcmp(v, "0") ? 0 : !_stricmp(v, "blue") || !strcmp(v, "1") ? 1 : -1;
+    }
     s_bots = GetPrivateProfileIntA("server", "bots", 0, s_ini);
     if (s_bots < 0) s_bots = 0;
     if (s_bots > 4) s_bots = 4;
     s_bot_limit = GetPrivateProfileIntA("server", "bot_limit", 16, s_ini);
     if (s_bot_limit < 2) s_bot_limit = 2;
     if (s_bot_limit > 16) s_bot_limit = 16;
+    {   /* [server] bot_difficulty: h2_bot.c picks each bot's level from it at every match start. At the start the
+         * shared file (H2_BOT_DIFFICULTY_FILE) wins when there is one; at a reload a value edited in server.ini wins
+         * and goes to the shared file too */
+        static int loaded, diff_said;
+        char v[64];
+        int ini;
+        GetPrivateProfileStringA("server", "bot_difficulty", "auto", v, sizeof v, s_ini);
+        ini = h2_bot_difficulty_parse(v);
+        if (loaded && ini != s_ini_diff) h2_bot_difficulty_set(ini);
+        else if (!loaded) { g_h2_bot_difficulty = ini; h2_bot_difficulty_follow(1); }
+        s_ini_diff = ini;
+        if (g_h2_bot_difficulty && diff_said != g_h2_bot_difficulty) srv_log("bot difficulty is not auto. " SRV_DIFF_NOTE "\n");
+        diff_said = g_h2_bot_difficulty;
+        loaded = 1;
+    }
     if (s_min_players < 1) s_min_players = 1;
     if (s_countdown < 3) s_countdown = 3;
+    {   /* the whole playlist's weapons */
+        char v[400];
+        GetPrivateProfileStringA("server", "start_weapon", "", v, sizeof v, s_ini);
+        s_def_start = v[0] ? weap_start(v) : -1;
+        GetPrivateProfileStringA("server", "second_weapon", "", v, sizeof v, s_ini);
+        s_def_second = v[0] ? weap_start(v) : -1;
+        GetPrivateProfileStringA("server", "map_weapons", "", v, sizeof v, s_ini);
+        s_def_set = v[0] ? weap_set(v) : -1;
+        GetPrivateProfileStringA("server", "ban_weapons", "", v, sizeof v, s_ini);
+        s_def_ban = weap_ban(v);
+        GetPrivateProfileStringA("server", "ban_replace", "auto", v, sizeof v, s_ini);
+        ban_replace_set(v);
+    }
     EnterCriticalSection(&s_list_cs);
     s_list_n = 0;
     /* [playlist]: "<n>=<game type> | <map> [| bot|spectator]", in key order */
@@ -521,6 +732,16 @@ static void load_config(void)
                     e->opt_idx[e->opt_n] = (short)idx;
                     e->opt_val[e->opt_n] = atoi(strchr(f[k], '=') + 1);
                     e->opt_n++;
+                }
+            }
+            else if (!_strnicmp(f[k], "ban=", 4)) { e->ban_set = 1; e->ban = weap_ban(f[k] + 4); }
+            else if (!_strnicmp(f[k], "start=", 6) || !_strnicmp(f[k], "second=", 7) || !_strnicmp(f[k], "weapons=", 8)) {
+                const char *w = strchr(f[k], '=') + 1;
+                int set = (f[k][0] | 32) == 'w', val = set ? weap_set(w) : weap_start(w);
+                if (val < 0) srv_log("playlist: \"%s\" is not known: left out\n", f[k]);
+                else if (e->opt_n < SRV_MAX_OPTS) {
+                    e->opt_idx[e->opt_n] = set ? OPT_MAP_WEAPONS : (f[k][1] | 32) == 't' ? OPT_START_WEAPON : OPT_SECOND_WEAPON;
+                    e->opt_val[e->opt_n++] = val;
                 }
             }
             else if (f[k][0]) snprintf(e->host, sizeof e->host, "%s", f[k]);
@@ -949,7 +1170,7 @@ void h2_server_profiles_apply(void)
 }
 
 /* ---- pad 0 presses (chained in front of any other filter, e.g. the bots') ---- */
-typedef struct { uint8_t dig, ana; DWORD from, to; } SrvPress;
+typedef struct { uint8_t dig, ana; DWORD from, to; uint8_t pad; } SrvPress;
 static SrvPress s_press[8];
 static volatile LONG s_press_n;
 static void (*s_prev_filter)(int pad, uint8_t *report);
@@ -962,27 +1183,28 @@ static void (*s_prev_filter)(int pad, uint8_t *report);
  * it was done, which could wipe a press added at that moment (main menu moves went missing, 2026-12-07). Each press
  * is held 160 ms: 90 ms ones were missed in slow frames while the menu loads. */
 static SRWLOCK s_press_lock = SRWLOCK_INIT;
-static void press(uint8_t dig, uint8_t ana, DWORD delay_ms)
+static void press_on(int pad, uint8_t dig, uint8_t ana, DWORD delay_ms)      /* pad 1-3: this PC's bots */
 {
     DWORD now = GetTickCount(), at = now + delay_ms;
     LONG i, n = 0;
     AcquireSRWLockExclusive(&s_press_lock);
     for (i = 0; i < s_press_n; i++)               /* drop the finished ones */
         if ((LONG)(now - s_press[i].to) < 0) s_press[n++] = s_press[i];
-    if (n < 8) { s_press[n].dig = dig; s_press[n].ana = ana; s_press[n].from = at; s_press[n].to = at + 160; n++; }
+    if (n < 8) { s_press[n].dig = dig; s_press[n].ana = ana; s_press[n].pad = (uint8_t)pad; s_press[n].from = at; s_press[n].to = at + 160; n++; }
     s_press_n = n;
     ReleaseSRWLockExclusive(&s_press_lock);
 }
+static void press(uint8_t dig, uint8_t ana, DWORD delay_ms) { press_on(0, dig, ana, delay_ms); }
 static void srv_filter(int pad, uint8_t *out)
 {
     if (s_prev_filter) s_prev_filter(pad, out);
-    if (pad == 0 && s_press_n) {
+    if (s_press_n) {
         DWORD now = GetTickCount();
         LONG i;
         AcquireSRWLockShared(&s_press_lock);
         for (i = 0; i < s_press_n; i++) {
             SrvPress *p = &s_press[i];
-            if ((LONG)(now - p->from) >= 0 && (LONG)(now - p->to) < 0) {
+            if (p->pad == pad && (LONG)(now - p->from) >= 0 && (LONG)(now - p->to) < 0) {
                 int j;
                 out[2] |= p->dig;
                 for (j = 0; j < 8; j++) if (p->ana & (1u << j)) out[4 + j] = 0xFF;
@@ -1075,6 +1297,32 @@ static int option_get(uint32_t variant, int index)
     return (int)regcall(sub_0023DEE0, &r, NULL, 0, 0x00256CCEu);
 }
 
+/* Too few players to start (the user, 2026-12-31: players in the lobby should see that the server waits for more, and
+ * how many it needs): the lobby's game type name says so, which every game shows, a real Xbox and builds from before
+ * this too. The type's own name comes back once enough are in (the vote and the countdown follow), and always before a
+ * start. s_wait_have/need are set by the menu thread; need 0: the type's own name. */
+static volatile LONG s_wait_have, s_wait_need;
+static uint32_t s_type_copy[0x130 / 4];     /* the game type as do_setup gave it to the lobby */
+static int s_type_copied;
+static LONG s_wait_shown;                   /* have << 8 | need in the lobby now, 0: the type's own name */
+static uint32_t lobby_type_set(void)
+{
+    uint32_t sp = g_esp, copy = (g_esp - 0x400u) & ~15u, k, a[1], r;
+    LONG need = s_wait_need, have = s_wait_have;
+    for (k = 0; k < 0x130; k += 4) MEM32(copy + k) = s_type_copy[k / 4];
+    if (need) {
+        char t[32];
+        snprintf(t, sizeof t, "Waiting: %d of %d players", (int)have, (int)need);
+        for (k = 0; k < 32; k++) MEM16(copy + 4 + k * 2) = k < strlen(t) ? (uint8_t)t[k] : 0;
+    }
+    g_esp = copy - 0x40;
+    a[0] = copy;
+    r = guest_call(sub_00194F1B, 0, 0, a, 1, 0x001950A3u) & 0xFF;
+    g_esp = sp;
+    s_wait_shown = need ? have << 8 | need : 0;
+    return r;
+}
+
 static void do_setup(void)
 {
     SrvEntry ent, *e = &ent;
@@ -1107,19 +1355,29 @@ static void do_setup(void)
         int o;
         for (k = 0; k < 0x130; k += 4) MEM32(copy + k) = MEM32(var + k);
         g_esp = copy - 0x40;
+        if (s_def_start >= 0) option_set(copy, OPT_START_WEAPON, s_def_start);
+        if (s_def_second >= 0) option_set(copy, OPT_SECOND_WEAPON, s_def_second);
+        if (s_def_set >= 0) option_set(copy, OPT_MAP_WEAPONS, s_def_set);
         for (o = 0; o < e->opt_n; o++) option_set(copy, e->opt_idx[o], e->opt_val[o]);
         if (e->score >= 0) MEM32(copy + 0x50) = (uint32_t)e->score;
         if (e->minutes >= 0) MEM32(copy + 0x54) = (uint32_t)e->minutes * 60u;
         rounds = (int)MEM32(copy + 0x4C);      /* the game type's, or the entry's o0 */
-        a[0] = copy;
-        r1 = guest_call(sub_00194F1B, 0, 0, a, 1, 0x001950A3u) & 0xFF;
+        for (k = 0; k < 0x130; k += 4) s_type_copy[k / 4] = MEM32(copy + k);
         g_esp = sp;
+        s_type_copied = 1;
+        r1 = lobby_type_set();
     }
     if (map >= 0) { a[0] = 0xFFFFFFFFu; r2 = guest_call(sub_00194EE5, 0, (uint32_t)map, a, 1, 0x00195073u) & 0xFF; }
     EnterCriticalSection(&s_list_cs);
     snprintf(s_cur_map, sizeof s_cur_map, "%s", map >= 0 && r2 ? mapname : "");
     LeaveCriticalSection(&s_list_cs);
     s_setup_t = GetTickCount();
+    InterlockedExchange(&s_ban_now, (LONG)(e->ban_set ? e->ban : s_def_ban));
+    if (s_ban_now) {
+        char b[400];
+        weap_ban_text((uint32_t)s_ban_now, b, sizeof b);
+        srv_log("weapons: not on this map: %s (in their place: %s)\n", b, s_ban_replace == BAN_AUTO ? "the nearest allowed" : s_ban_replace == BAN_EMPTY ? "nothing" : ban_replace_name());
+    }
     srv_log(s_voted ? "voted (after playlist %d/%d%s): %s on %s (host %s, rounds %d, score %d, time %d min, %d option(s)): game type %s, map %s (id %d)\n" :
             "playlist %d/%d%s: %s on %s (host %s, rounds %d, score %d, time %d min, %d option(s)): game type %s, map %s (id %d)\n",
             s_list_at % s_list_n + 1, s_list_n, s_shuffle ? " (shuffle)" : "", e->type, e->map, e->host, rounds,
@@ -1196,14 +1454,35 @@ static void trace_player(void)
 /* the network update, every frame on the game thread */
 static void balance_teams(void);
 static void host_name_apply(void);
+static void join_team_apply(void);
+static int even_on(uint32_t s);
+static void even_tick(uint32_t s);
+static volatile LONG s_frames;   /* game frames so far (h2_server_frame): a slow PC's menus are slow in frames */
 void h2_server_frame(void)
 {
     if (s_on != 1) return;   /* h2_server_init (co-op setup) set it up */
+    InterlockedIncrement(&s_frames);
     if (s_trace_player) trace_player();
     if (s_want_setup && !s_setup_done && s_in_lobby) { do_setup(); InterlockedExchange(&s_setup_done, 1); }
+    if (even_on(MEM32(0x535F34))) even_tick(MEM32(0x535F34));
     if (s_in_lobby) balance_teams();
+    h2_bot_difficulty_follow(0);
+    if (g_h2_bot_difficulty != s_ini_diff) {   /* from the shared file (the game's menu, another server, the launcher) */
+        char v[64];
+        s_ini_diff = g_h2_bot_difficulty;
+        h2_bot_difficulty_text(s_ini_diff, v, sizeof v);
+        WritePrivateProfileStringA("server", "bot_difficulty", v, s_ini);
+        srv_log("bot difficulty %s, from %s (the bots in a match draw their level again now)\n", v,
+                h2_bot_difficulty_file() ? h2_bot_difficulty_file() : "the setting");
+        if (s_ini_diff) srv_log(SRV_DIFF_NOTE "\n");
+    }
     host_name_apply();
-    if (s_want_start && !s_start_done && s_in_lobby) {
+    if (s_in_lobby && s_join) join_team_apply();
+    if (s_want_start) InterlockedExchange(&s_wait_need, 0);
+    if (s_in_lobby && !s_join && s_type_copied && s_setup_done && !s_start_done &&
+        s_wait_shown != (s_wait_need ? s_wait_have << 8 | s_wait_need : 0)) {
+        lobby_type_set();
+    } else if (s_want_start && !s_start_done && s_in_lobby) {      /* the frame after the name is back */
         do_start();
         InterlockedExchange(&s_start_t, (LONG)(GetTickCount() | 1));
         InterlockedExchange(&s_start_done, 1);
@@ -1228,6 +1507,7 @@ void h2_server_frame(void)
                                 o += snprintf(tags + o, sizeof tags - o, " %04X", MEM32(obj) & 0xFFFF);
                         }
                 srv_log("match: %d vehicle(s) on the map%s%s\n", n, n ? ", tags" : "", tags);
+                if (s_ban_now || s_def_start >= 0 || s_def_second >= 0 || s_def_set >= 0) weapons_log(size, hw, data);
             }
         } else { in_match_t = 0; counted = 0; }
     }
@@ -1284,6 +1564,18 @@ static void host_name_apply(void)
  * (requested properties at +0, current at +0x90, team at +0x7C of each; the machine id at -0x14). People keep the
  * team they picked; the players on this PC (its bots, and its own player when it is a bot) go, one by one, to
  * whichever of red and blue has fewer. ---- */
+/* A local player's requested team is set from its profile (0x55D770 + profile * 0xC74, team at +0x1FC, -1 none) each
+ * time the game builds that player's properties again (sub_00192BAA, called by sub_00192CB7), which it also does in a
+ * match. Setting only the properties' byte, a bot could be moved back to its profile's team (red) in the middle of a
+ * match (2026-12-29: one of a joining server's four blue bots went to red in 2 of 4 test matches). So both are set.
+ * The properties' slot keeps its profile's index at +0x10 of 0x4DA128 + slot * 0xD0 (sub_000658C0). */
+static void own_team_set(uint32_t k, int team)
+{
+    uint32_t u = 0x4DA13C + k * 0xD0, p = MEM32(0x4DA138 + k * 0xD0);
+    if (MEM8(u + 0x7C) != team) MEM8(u + 0x7C) = (uint8_t)team;
+    if (p < 4 && MEM32(0x55D770 + p * 0xC74 + 0x1FC) != (uint32_t)team) MEM32(0x55D770 + p * 0xC74 + 0x1FC) = (uint32_t)team;
+}
+
 static void balance_teams(void)
 {
     static DWORD t;
@@ -1311,7 +1603,7 @@ static void balance_teams(void)
         if (k == 0 && s_bots < 4) continue;        /* the server's own player, not a bot: left alone */
         want = cnt[1] < cnt[0] ? 1 : 0;
         cnt[want]++;
-        if (MEM8(u + 0x7C) != want) MEM8(u + 0x7C) = (uint8_t)want;
+        own_team_set(k, want);
         wide_to_ascii(u, 16, nm, sizeof nm);
         if (o < 180) o += snprintf(line + o, sizeof line - o, "%s%s %s", o ? ", " : "", nm, want ? "blue" : "red");
     }
@@ -1321,12 +1613,129 @@ static void balance_teams(void)
     }
 }
 
+/* ---- even teams for the people ([server] even_teams, user 2026-12-31: "fill in players correctly as they join so the
+ * teams stay even", "dont balance teams mid match. only back at the lobbies and when players join") ----
+ * The host works out each session player's team from the team that player asks for (sub_00066DE0); a game that never
+ * picked one asks for red. gen patch 74 passes that team through h2_server_team. A player who joins gets the smaller
+ * team, in the lobby and in a match. Later the server moves people only in the lobby, when a side has two more. A
+ * player's own change of team counts when the teams stay even; in the lobby the last to join who has not picked goes
+ * the other way for it. The players on this PC are left to balance_teams. */
+static struct { uint32_t id; int used, asked, team, picked; uint32_t order; } s_ev[16];
+static uint32_t s_ev_seq;
+/* the last to join of a team who has not picked it (any: also one who has); -1 none */
+static int even_last(int team, int any, int but)
+{
+    int k, b = -1;
+    for (k = 0; k < 16; k++)
+        if (s_ev[k].used && s_ev[k].team == team && k != but && (any || !s_ev[k].picked) && (b < 0 || s_ev[k].order > s_ev[b].order)) b = k;
+    return b;
+}
+static void even_say(const char *why, int k, uint32_t s)
+{
+    char nm[20];
+    int i, c[2] = { 0, 0 };
+    for (i = 0; i < 16; i++) if (s_ev[i].used) c[s_ev[i].team]++;
+    wide_to_ascii(s + 0x1138 + (uint32_t)k * 0x13C, 16, nm, sizeof nm);
+    srv_log("teams: %s %s %s (red %d, blue %d)\n", nm, why, s_ev[k].team ? "blue" : "red", c[0], c[1]);
+}
+static void even_tick(uint32_t s)
+{
+    uint32_t mask = MEM32(s + 0x111C), me = MEM32(s + 0x1138 - 0x14);
+    int k, i, c[2] = { 0, 0 }, changed = 0;
+    for (k = 0; k < 16; k++) {
+        uint32_t n = s + 0x1138 + (uint32_t)k * 0x13C;
+        if (!(mask >> k & 1) || !MEM16(n) || MEM32(n - 0x14) == me) s_ev[k].used = 0;
+        else if (s_ev[k].used && s_ev[k].id != MEM32(n - 0x14)) s_ev[k].used = 0;
+        if (s_ev[k].used) c[s_ev[k].team]++;
+    }
+    for (k = 0; k < 16; k++) {
+        uint32_t n = s + 0x1138 + (uint32_t)k * 0x13C;
+        int asked = MEM8(n + 0x7C), to;
+        if (!(mask >> k & 1) || !MEM16(n) || MEM32(n - 0x14) == me) continue;
+        if (!s_ev[k].used) {                          /* just joined */
+            s_ev[k].used = 1; s_ev[k].id = MEM32(n - 0x14); s_ev[k].asked = asked; s_ev[k].picked = 0;
+            s_ev[k].order = ++s_ev_seq;
+            s_ev[k].team = c[0] != c[1] ? c[1] < c[0] : asked == 1;
+            c[s_ev[k].team]++; changed = 1;
+            even_say("joins", k, s);
+            continue;
+        }
+        if (asked == s_ev[k].asked) continue;
+        s_ev[k].asked = asked;                         /* this player changed the team by hand */
+        if (asked > 1 || asked == s_ev[k].team) continue;
+        to = asked;
+        if (c[to] + 1 - (c[!to] - 1) > 1) {             /* uneven with it: somebody goes the other way, in the lobby */
+            i = s_in_lobby ? even_last(to, 0, k) : -1;
+            if (i < 0) { srv_log("teams: a change to %s would leave the teams uneven: not made\n", to ? "blue" : "red"); continue; }
+            s_ev[i].team = !to; c[to]--; c[!to]++;
+            even_say("goes to", i, s);
+        }
+        s_ev[k].team = to; s_ev[k].picked = 1; c[to]++; c[!to]--; changed = 1;
+        even_say("picks", k, s);
+    }
+    while (s_in_lobby && (c[0] - c[1] > 1 || c[1] - c[0] > 1)) {   /* people left: the last to join goes over */
+        int from = c[1] > c[0];
+        if ((i = even_last(from, 0, -1)) < 0 && (i = even_last(from, 1, -1)) < 0) break;
+        s_ev[i].team = !from; s_ev[i].picked = 0; c[from]--; c[!from]++; changed = 1;
+        even_say("goes to", i, s);
+    }
+    if (changed && MEM32(s + 0x10) < 4)                /* have the game work the players out again (its copy's version) */
+        MEM32(0x4DA480 + MEM32(s + 0x10) * 4) = MEM32(s + 0x4C) - 1;
+}
+static int even_on(uint32_t s)
+{
+    return s_on == 1 && s_even_teams && !s_join && s && s == MEM32(0x535F34) && (MEM8(s + 0x4DB0 + 0x48) & 1);
+}
+/* gen patch 74 (sub_00066DE0, the host): the team of session player record p, who asks for (or has) this one */
+uint32_t h2_server_team(uint32_t s, uint32_t p, uint32_t team)
+{
+    uint32_t k = (p - s - 0x1138) / 0x13C;
+    if (!even_on(s) || k >= 16) return team;
+    even_tick(s);
+    return s_ev[k].used ? (uint32_t)s_ev[k].team : team;
+}
+
+/* join=1 with join_team=red|blue (2026-12-28): this PC's players (its bots, and its own player) ask for that team, the
+ * same byte a person's own team choice sets (see above). Joined players start on red and the host evens out only
+ * its own bots, so a PC that joins with four bots and join_team=blue makes 4v4 against one person plus the host's
+ * three bots. In a game without teams the session gives out the teams itself and this byte does nothing. */
+static void join_team_apply(void)
+{
+    static DWORD t;
+    static int said = -2;
+    uint32_t k;
+    int n = 0;
+    DWORD now = GetTickCount();
+    if (s_join_team < 0 || now - t < 500) return;
+    t = now;
+    for (k = 0; k < 4; k++) {
+        uint32_t u = 0x4DA13C + k * 0xD0;
+        if (!MEM16(u)) continue;
+        own_team_set(k, s_join_team);
+        n++;
+    }
+    if (n * 2 + s_join_team != said) {
+        said = n * 2 + s_join_team;
+        srv_log("join: %d player(s) on this PC asked for the %s team\n", n, s_join_team ? "blue" : "red");
+    }
+}
+
 static uint32_t lobby_players(void)
 {
     uint32_t s = MEM32(0x535F34);
     if (!s) return 0;
     if (MEM32(s + 0x741C) == 0) return 0;
     return MEM32(s + 0x1118);
+}
+/* games in System Link's list now (the search: slots 0x4E5790, entries 0x4E5794, 0x784 bytes, used +0; a host that has
+ * said nothing for 2 s is taken out by the game) */
+static int games_listed(void)
+{
+    uint32_t i, n = MEM32(0x4E5790), list = MEM32(0x4E5794);
+    int k = 0;
+    if (!MEM8(0x4E5780) || !list || n > 256) return 0;
+    for (i = 0; i < n; i++) k += MEM8(list + i * 0x784) != 0;
+    return k;
 }
 /* players on this PC: the server's own and its bots (local players with a profile, 0x56B000) */
 static uint32_t local_players(void)
@@ -1363,6 +1772,8 @@ static int vote_pick(void);              /* the choices (h2_server_web.inc) */
 static int map_lacking(char *who, size_t n, int *known, int *all, int kick);
 static int map_loading(void);
 int nvlink_say(const char *text);
+int nvlink_say_to(const char *text, const uint8_t (*macs)[6], int n);
+static int lobby_macs(uint8_t macs[16][6]);   /* h2_server_web.inc */
 /* set choice i up */
 static void vote_use(int i)
 {
@@ -1458,6 +1869,28 @@ static void vote_off(const char *why)
     if (s_vote_st == VOTE_ON) { h2_vote_tell(-1); srv_log("vote: off (%s)\n", why); }
     InterlockedExchange(&s_vote_st, VOTE_NO);
 }
+/* srv_thread, in the lobby: too few players: the lobby says so (s_wait_need above), and a line on the screens of those in
+ * it when the count changes and every 30 s (not to the machines that only list the server) */
+static void wait_tell(DWORD now, int people)
+{
+    static DWORD said;
+    static int said_people;
+    int need = s_min_players;
+    if (people < 1 || people >= need) { InterlockedExchange(&s_wait_need, 0); said_people = 0; return; }
+    InterlockedExchange(&s_wait_have, people);
+    InterlockedExchange(&s_wait_need, need);
+    if (people == said_people ? now - said < 30000 : said_people && now - said < 2000) return;
+    {
+        uint8_t macs[16][6];
+        char t[160];
+        int n = lobby_macs(macs);
+        snprintf(t, sizeof t, "Waiting for more players: %d of %d here. The match starts once %d %s joined.", people, need, need - people,
+                 need - people == 1 ? "more has" : "more have");
+        n = nvlink_say_to(t, (const uint8_t (*)[6])macs, n);
+        if (people != said_people) srv_log("waiting for players: %d of %d (told %d machine(s))\n", people, need, n);
+        said = now; said_people = people;
+    }
+}
 /* srv_thread, in the lobby: 1 while the start has to wait for the vote; *since: when enough players were in (reset when a
  * new entry is set up, so that the players' map check has the time it needs) */
 static int vote_tick(DWORD now, int people, DWORD *since)
@@ -1507,6 +1940,10 @@ static DWORD WINAPI srv_thread(void *arg)
      * (Unraid server up 33 days, 2026-12-08). */
     DWORD screen_since = GetTickCount(), last_press = screen_since, enough_since = 0, last_status = screen_since - 60001;
     int cursor = 0;            /* main menu: 0 Campaign, 1 Xbox Live, 2 Split Screen, 3 System Link, 4 Settings */
+    int join_in = 0, join_wait = 0;   /* join=1: with players from other PCs; waiting for a game in the list */
+    DWORD alone_t = 0, listed_t = 0;  /* listed_t: when the list last went from no game to a game */
+    LONG listed_f = 0;                /* ...and the game frame then */
+    int join_left = 0;                 /* the host went away (or never came): leaving the lobby */
     int matches = 0, ever_lobby = 0, on_boxes = 0;   /* on_boxes: on the four boxes (a bot's profile list may be over them) */
     /* the server's own profile (names above). The profile list starts on the profile the game remembers for pad 0
      * (data\Cache\preferences.dat); with none remembered (the frame moves the file aside when it remembers another one)
@@ -1566,9 +2003,12 @@ static DWORD WINAPI srv_thread(void *arg)
         DWORD now = GetTickCount();
         LONG seq = g_h2_screen_seq;
         if (seq != seen_seq) {
-            LONG id = g_h2_screen_id;
+            LONG id = g_h2_screen_id, before = g_h2_screen_prev;
+            /* more than one since the last look (a busy PC, 2026-12-31: Available Games was there and gone, the lobby
+             * after it was not known for System Link's, and the server sat in it with no map for good) */
+            int missed = cur >= 0 && seq - seen_seq > 1;
             seen_seq = seq; screen_since = now;
-            prev = cur; cur = id;
+            prev = missed ? before : cur; cur = id;
             srv_log("screen %ld (after %ld)\n", id, prev);
             if (id == 6 || id == 13 || id == 14) on_boxes = 0;   /* off the four boxes */
             /* A match is on, whoever started it: a countdown given up below (30 s in the lobby) that ended in a match
@@ -1591,8 +2031,6 @@ static DWORD WINAPI srv_thread(void *arg)
                 /* join=1: in someone's lobby. The host sets the game up; this PC's own player is a bot with bots=4 */
                 if (!ever_lobby) {
                     set_host(s_bots >= 4 ? "bot" : "off");
-                    srv_log("join: in the host's lobby (%u player(s)); my own player is %s\n", lobby_players(),
-                            s_bots >= 4 ? "a bot" : "idle");
                 }
                 ever_lobby = 1;
             } else if (id == 14 && !lobby_add && !s_join && (prev == 13 || s_start_done || ever_lobby)) {
@@ -1780,13 +2218,51 @@ static DWORD WINAPI srv_thread(void *arg)
                 }
                 break;
             case 13:                                                                             /* Create New Game */
-                if (on > 2000) { 
+                /* join=1: A on an empty list is Create New Game, so a server started before its host sat in a lobby of
+                 * its own for good (PR #82). Wait here until the list has a game. */
+                if (join_left) {                                  /* first the bots again, who left with it */
+                    if (on > 2000) { join_left = join_in = 0; press(0, B_B, 0); last_press = now + 4000; }
+                    break;
+                }
+                if (s_join && !games_listed()) {
+                    if (on > 3000 && !join_wait) { join_wait = 1; srv_log("join: no game listed yet: waiting for a host\n"); }
+                    listed_t = 0;
+                    break;
+                }
+                /* join=1: the search finds a game a moment before the menu's list shows it. Down at once did nothing
+                 * then, and A was Create New Game (2026-12-29: both servers started together, the joining one sat in
+                 * a lobby of its own). The game has to be listed for 3 s and 90 game frames first (the menu is drawn
+                 * once a frame, so a slow PC waits longer); if A still makes a game, case 14 leaves it. */
+                if (s_join && !listed_t) { listed_t = now | 1; listed_f = s_frames; }
+                if (s_join && (now - listed_t < 3000 || s_frames - listed_f < 90)) break;
+                if (on > 2000) {
                     /* join=1: the first game listed under Create New Game instead */
-                    if (s_join) { press(D_DOWN, 0, 0); press(0, B_A, 1500); srv_log("join: Down, A (the first game listed)\n"); last_press = now + 15000; }
+                    if (s_join) { press(D_DOWN, 0, 0); press(0, B_A, 1500); join_wait = 0; srv_log("join: Down, A (the first game listed)\n"); last_press = now + 15000; }
                     else { press(0, B_A, 0); last_press = now + 5000; }
                 }
                 break;
             case 14:
+                listed_t = 0;                                     /* in a lobby: back at the list, the wait starts again (case 13) */
+                if (s_join && lobby_players() > local_players()) {
+                    if (!join_in)
+                        srv_log("join: in the host's lobby (%u player(s)); my own player is %s\n", lobby_players(),
+                                s_bots >= 4 ? "a bot" : "idle");
+                    join_in = 1; join_left = 0; alone_t = now;
+                } else if (s_join && on > 10000 && (!join_in || now - alone_t > 10000)) {   /* on: not the moment a match ends */
+                    /* the host is gone and left this PC the lobby, or there never was one: A was Create New Game after
+                     * all, and no host joins a joining server's game. Everyone here backs out of it (B takes out the
+                     * player who pressed it; the last one is asked), and it waits at the list for a host again */
+                    if (!join_left)
+                        srv_log(join_in ? "join: the host is gone: leaving its lobby\n"
+                                        : "join: this lobby has only this PC's players (A was Create New Game): "
+                                          "leaving it\n");
+                    join_left = 1;
+                    if (local_players() > 1) {
+                        int k;
+                        for (k = 1; k < 4; k++) press_on(k, 0, B_B, (DWORD)(k - 1) * 1200);
+                    } else press(0, B_B, 0);
+                    last_press = now + 5000;
+                }
                 break;
             default:
                 /* on the four boxes while a bot picks its profile: its list, the name keyboard (167) or a sign-out
@@ -1808,6 +2284,10 @@ static DWORD WINAPI srv_thread(void *arg)
                     press(0, B_B, 0); last_press = now + 4000;
                     srv_log("names: Create New Profile was selected: back, then %d down\n", pick);
                     cur = 10; prev = -1; screen_since = now + 3000;
+                    break;
+                }
+                if (join_left && cur == 7) {                       /* "leave this game lobby?" stands on Cancel */
+                    if (on > 1500) { press(D_UP, 0, 0); press(0, B_A, 1200); last_press = now + 5000; }
                     break;
                 }
                 /* before the first lobby, a screen the walk opened by mistake: back out after 20 s */
@@ -1855,6 +2335,7 @@ static DWORD WINAPI srv_thread(void *arg)
         if (cur == 14 && s_setup_done && !s_want_start) {
             uint32_t pl = lobby_players(), mine = local_players(), others = pl > mine ? pl - mine : 0;   /* bots don't count */
             if (s_vote_st != VOTE_ON) lack_tell(now);
+            wait_tell(now, (int)others);
             if (pl != last_players) { srv_log("lobby: %u player(s), %u joined, %u on this PC\n", pl, others, mine); last_players = pl; }
             s_enough_at = enough_since ? (LONG)(enough_since + s_start_delay * 1000 - now) : -1;
             if (vote_tick(now, (int)others, &enough_since)) s_enough_at = (LONG)(s_vote_end - now) + 8000;

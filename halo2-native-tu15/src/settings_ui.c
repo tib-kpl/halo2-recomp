@@ -103,6 +103,7 @@ static int *field(struct Halo2Settings *s, int id)
     case SU_VSYNC: return &s->vsync;
     case SU_FRAME_RATE: return &s->frame_rate;
     case SU_WIDESCREEN: return &s->widescreen;
+    case SU_BORDERS: return &s->borders;
     case SU_AA: return &s->aa;
     case SU_ANISOTROPY: return &s->anisotropy;
     case SU_HIRES: return &s->hires_textures;
@@ -113,6 +114,7 @@ static int *field(struct Halo2Settings *s, int id)
     case SU_CROSSHAIR: return &s->center_crosshair;
     case SU_BUTTON_PROMPTS: return &s->button_prompts;
     case SU_LANGUAGE: return &s->language;
+    case SU_BOT_DIFFICULTY: return &s->bot_difficulty;
     case SU_XLINKKAI: return &s->xlinkkai;
     case SU_PUBLIC_SERVER: return &s->public_server;
     case SU_SYSLINK: return &s->syslink_consoles;

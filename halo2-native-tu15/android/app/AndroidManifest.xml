@@ -2,8 +2,8 @@
 <!-- The Android app (local experiment): SDL2's SDLActivity hosting libmain.so (android/app_android.c). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.halo2recomp.game"
-    android:versionCode="129"
-    android:versionName="1.2.8"
+    android:versionCode="130"
+    android:versionName="1.2.9"
     android:installLocation="auto">
 
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
@@ -57,6 +57,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+            <!-- a long press on the icon: Report a problem, also when the game does not start -->
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
         <!-- Voice packs (SettingsMenu): a disc image picked and its voices copied, in a process of its own: the importer
              reads its output through this process's stdout, and the game keeps its memory -->
@@ -70,6 +72,13 @@
         <activity android:name="MapsActivity"
             android:exported="false"
             android:process=":maps"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+        <!-- Report a problem (SettingsMenu, and the icon's long press): the logs in one ZIP, in a process of its own likewise -->
+        <activity android:name="ReportActivity"
+            android:exported="false"
+            android:process=":report"
             android:screenOrientation="sensorLandscape"
             android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />

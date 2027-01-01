@@ -4,6 +4,10 @@
  * (xbox_input_hold, the toolkit's xinput_device.c), and a single-player campaign is paused with its sound muted,
  * as the PC menu does. Settings: <install>/settings.txt, one name=value a line, applied at start (app_menu_boot) and
  * as they change; the resolution change is made on the game's render thread at its next frame (app_menu_frame). */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE             /* clock_gettime in the Linux build (-std=c11) */
+#endif
+#include <time.h>
 #ifdef __ANDROID__
 #include <jni.h>
 #endif
@@ -37,10 +41,12 @@ void halo2_gpu_set_hires(int on);              /* gpu/vk port part2.c: render th
 void texpack_set_active(int on);                /* gpu/vk/vk_tex_pack.c */
 
 int g_app_cutscene_fill = 1;
+int g_app_widescreen = 1;                       /* the picture's shape at this start (app_android.c widescreen_boot; issue #94) */
 int g_app_bot;                                  /* h2_bot.c bot_allowed */
 extern int g_halo2_single_vblank;               /* linux-server/server_main.c: 1 = 60 fps */                    /* app_android.c halo2_cutscene_view */
 
 #include "h2_padmap.h"
+#include "h2_borders.h"
 typedef struct { const char *name; int value, lo, hi, step; } Setting;
 /* resolution: 0 = 1x (the Xbox's 640x480 made wider), 1 = match the display (its height over 480: a 720-line phone
  * 1.5x). Only these two: a scale above the screen's own draws pixels it cannot show (the Moto G 5G at 2x: 2133x960
@@ -69,15 +75,17 @@ typedef struct { const char *name; int value, lo, hi, step; } Setting;
  * "how to open the settings" hint was shown once. */
 enum { S_RES, S_FPS, S_SHOWFPS, S_HIRES, S_FOV, S_CROSS, S_BLUR, S_CUT, S_BOT, S_SHARE, S_LANG, S_PUBLIC,
        S_TOUCH, S_TOUCH_ALPHA, S_TOUCH_SIZE, S_TOUCH_LOOK, S_TOUCH_TAP,
-       S_GYRO, S_GSENS, S_GINVX, S_GINVY, S_COUNT, S_ASKED = S_COUNT, S_RATELOW, S_RATEKNOWN, S_GEAR, S_HINT,
+       S_GYRO, S_GSENS, S_GINVX, S_GINVY, S_WIDE, S_BORDERS, S_COUNT, S_ASKED = S_COUNT, S_RATELOW, S_RATEKNOWN, S_GEAR, S_HINT,
        S_MOUSE, S_MSENS, S_MINV, S_DRAW, S_PROMPTS, S_SMOOTH, S_ANISO,
        S_SPEAKERS, S_REVERB, S_VMASTER, S_VMUSIC, S_VDIALOGUE, S_VEFFECTS, S_VAMBIENT, S_VIBRATION, S_CROUCH, S_ZOOM,
-       S_FULL, S_KAI, S_CONSOLES, S_VSYNC, S_WIDE, S_AA, S_COOP,
+       S_FULL, S_KAI, S_CONSOLES, S_VSYNC, S_AA, S_COOP, S_BOTDIFF, S_FPSCOUNTER,
        S_MIC, S_MICVOL, S_MICAUTO, S_MICNOISE, S_MICECHO,
        S_PAD, S_PADLAST = S_PAD + H2P_COUNT - 1, S_ALL };
 /* pad_*: the player's own controller buttons, in h2_padmap.h's order (the PC's CONTROLLER tab) */
 /* mic_*: the microphone (voice chat; the user, 2026-12-28): off until the player turns it on, 1 always on, 2 push to
  * talk (toolkit usb_xblc.c). */
+/* fps_counter: the frame rate in a player build, only by editing settings.txt with the game closed: not a row anywhere
+ * (the user, 2026-12-29). Not show_fps, which the menus of 1.2.6 and older may have left on. */
 /* systemlink_coop: System Link campaign co-op, on as in the Windows build (h2_coop.c); not a row anywhere */
 /* fullscreen, xlinkkai, syslink_consoles (the user, 2026-12-22: the Halo 2 Settings app, settings_app.py; the Linux
  * game only, not rows here): read once at the start (app_menu_saved, app_linux.c). */
@@ -100,11 +108,7 @@ static Setting s_set[S_ALL] = {
 #else
     { "resolution", 1, 0, 9, 1 },       /* the desktop (Steam Deck 1280x800 -> 1.67x): match the display */
 #endif
-#ifdef __ANDROID__
     { "frame_rate", 2, 0, 2, 1 },       /* 2 Auto: 60, or 30 where 60 cannot be held (auto_rate) */
-#else
-    { "frame_rate", 0, 0, 1, 1 },
-#endif
     { "show_fps", 0, 0, 1, 1 },
     { "hires_textures", 1, 0, 1, 1 },
     { "fov", 70, 60, 120, 5 },
@@ -124,6 +128,8 @@ static Setting s_set[S_ALL] = {
     { "gyro_sens", 100, 25, 500, 25 },
     { "gyro_invert_x", 0, 0, 1, 1 },
     { "gyro_invert_y", 0, 0, 1, 1 },
+    { "widescreen", 1, 0, 4, 1 },       /* the next start: 0 4:3, 1 the monitor's shape, 2 16:9, 3 16:10, 4 21:9 */
+    { "borders", 1, 0, 1, 1 },          /* a picture in place of the black bars (h2_borders.c) */
     { "share_asked", 0, 0, 1, 1 },
     { "auto_rate_low", 0, 0, 1, 1 },    /* Auto found this device cannot hold 60 fps */
     { "auto_rate_known", 0, 0, 1, 1 },  /* 0: settings from a build without Auto, where 0 was only the default */
@@ -150,9 +156,10 @@ static Setting s_set[S_ALL] = {
     { "xlinkkai", 1, 0, 1, 1 },         /* used only while XLink Kai runs on this PC */
     { "syslink_consoles", 0, 0, 1, 1 }, /* System Link with real Xbox consoles and xemu (issue #47) */
     { "vsync", 1, 0, 1, 1 },            /* vk_output.c */
-    { "widescreen", 1, 0, 4, 1 },       /* the next start: 0 4:3, 1 the monitor's shape, 2 16:9, 3 16:10, 4 21:9 */
     { "aa", 0, 0, 1, 1 },               /* 1 SMAA (vk_smaa.c) */
     { "systemlink_coop", 1, 0, 1, 1 },
+    { "bot_difficulty", 0, 0, 6, 1 },  /* the PC's Bot difficulty (h2_bot.c): 0 auto, 1 easy .. 5 mythic, 6 mixed */
+    { "fps_counter", 0, 0, 1, 1 },
     { "mic_mode", 0, 0, 2, 1 },
     { "mic_volume", 100, 25, 300, 25 },
     { "mic_auto", 1, 0, 1, 1 },
@@ -180,6 +187,8 @@ void vkr_output_set_scale(float scale);         /* gpu/vk/vk_output.c */
 static volatile int s_res_pending;              /* scale x100000, 0 = none: made by app_menu_frame */
 static volatile int s_hires_pending;            /* 1 off, 2 on: made by app_menu_frame */
 static volatile int s_aniso_pending;            /* the anisotropic filter to set, 1 off .. 16 (app_menu_flip) */
+void h2_bot_difficulty_set(int mask);           /* h2_bot.c */
+int h2_bot_difficulty_of_choice(int v);
 extern int g_h2_button_prompts;                 /* h2_buttons.c (Android too: issue #53) */
 #ifndef __ANDROID__
 extern int g_h2_draw_distance;                  /* h2_draw_distance.c */
@@ -212,6 +221,10 @@ static int settings_path(char *out, size_t n)
     return w > 0 && (size_t)w < n;
 }
 
+#ifndef __ANDROID__
+static int s_file[S_ALL];               /* settings.txt as the game last read or wrote it (app_menu_follow_file) */
+#endif
+
 static void settings_save(void)
 {
     char p[1024], tmp[1100];
@@ -224,9 +237,37 @@ static void settings_save(void)
         fprintf(f, "%s=%d\n", s_set[i].name, s_set[i].value);
     if (fclose(f) == 0) rename(tmp, p);
     else remove(tmp);
+#ifndef __ANDROID__
+    for (i = 0; i < S_ALL; i++) s_file[i] = s_set[i].value;
+#endif
 }
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+/* settings.txt's values into v, one for each setting (one it does not name stays as it is); 0 without the file */
+static int settings_read(int *v)
+{
+    char p[1024], line[256];
+    FILE *f;
+    int i;
+    if (!settings_path(p, sizeof p) || !(f = fopen(p, "r"))) return 0;
+    while (fgets(line, sizeof line, f)) {
+        char *eq = strchr(line, '=');
+        if (!eq) continue;
+        *eq = 0;
+        for (i = 0; i < S_ALL; i++)
+            if (!strcmp(line, s_set[i].name)) {
+                int n = atoi(eq + 1);
+                if (i == S_RES && n >= 100) n = n > 100;    /* an older build's scale x100 */
+#ifndef __ANDROID__
+                if (i == S_RES && n >= 2 && !(n & 1)) n++;  /* an older build's half step (1.5x..4.5x): the next whole */
+#endif
+                v[i] = clampi(n, s_set[i].lo, s_set[i].hi);
+            }
+    }
+    fclose(f);
+    return 1;
+}
 
 /* The "Server address" setting: one line in <H2_DIR>/data/server_address.txt (host[:port], several with commas) */
 void nvlink_set_extra_peers(const char *peers);  /* toolkit nvnet_link.c */
@@ -296,6 +337,9 @@ static void apply(int id, int boot)
     switch (id) {
     case S_RES:
         if (!boot) s_res_pending = (int)(res_scale(v) * 100000.0 + 0.5);
+#ifndef __ANDROID__
+        if (!boot && s_set[S_FPS].value == 2 && s_set[S_RATELOW].value) apply(S_FPS, 0);    /* another load: judge afresh */
+#endif
         break;
     case S_HIRES:
         if (boot) texpack_set_active(v);        /* before the first texture */
@@ -310,6 +354,14 @@ static void apply(int id, int boot)
     case S_CROSS: g_h2_center_crosshair = v; break;
     case S_BLUR: halo2_gpu_set_motion_blur(v); break;
     case S_CUT: g_app_cutscene_fill = v; break;
+    case S_BORDERS:
+        if (boot) h2_borders_boot(getenv("H2_DIR"));
+        h2_borders_set(v);
+        break;
+    case S_WIDE:
+        if (boot) g_app_widescreen = v;
+        else fprintf(stderr, "[MENU] widescreen %d: from the next start\n", v);
+        break;
     case S_LANG:
         h2_tr_set(v);                           /* the menu's own text: at once */
         if (boot) {
@@ -363,6 +415,7 @@ static void apply(int id, int boot)
             h2_padmap_apply(b);
         }
         break;
+    case S_BOTDIFF: h2_bot_difficulty_set(h2_bot_difficulty_of_choice(v)); break;
     case S_PROMPTS: g_h2_button_prompts = v; break;     /* the next icon drawn is in the new style (h2_buttons.c) */
 #ifndef __ANDROID__
     case S_MOUSE: case S_MSENS: case S_MINV:
@@ -425,32 +478,20 @@ int app_menu_saved(const char *name)
  * RECOMP_GPU_SCALE, RECOMP_HALO2_CENTER_CROSSHAIR, RECOMP_HALO2_CUTSCENE_FILL. */
 void app_menu_boot(void)
 {
-    char p[1024], line[256];
-    FILE *f;
-    int i;
+    char p[1024];
+    int i, v[S_ALL];
     {   /* a game set up from another region's disc starts in that disc's language (h2_voices.h) */
         extern int h2_voices_default(const char *root);
         extern void h2_voices_tidy(void);
         h2_voices_tidy();                       /* another disc's files in game_files become a voice pack first */
         s_set[S_LANG].value = h2_voices_default(getenv("H2_DIR"));
     }
-    if (settings_path(p, sizeof p) && (f = fopen(p, "r")) != NULL) {
-        while (fgets(line, sizeof line, f)) {
-            char *eq = strchr(line, '=');
-            if (!eq) continue;
-            *eq = 0;
-            for (i = 0; i < S_ALL; i++)
-                if (!strcmp(line, s_set[i].name)) {
-                    int v = atoi(eq + 1);
-                    if (i == S_RES && v >= 100) v = v > 100;    /* an older build's scale x100 */
+    for (i = 0; i < S_ALL; i++) v[i] = s_set[i].value;
+    if (settings_read(v))
+        for (i = 0; i < S_ALL; i++) s_set[i].value = v[i];
 #ifndef __ANDROID__
-                    if (i == S_RES && v >= 2 && !(v & 1)) v++;  /* an older build's half step (1.5x..4.5x): the next whole */
+    memcpy(s_file, v, sizeof s_file);
 #endif
-                    s_set[i].value = clampi(v, s_set[i].lo, s_set[i].hi);
-                }
-        }
-        fclose(f);
-    }
     if (getenv("RECOMP_GPU_SCALE") && atof(getenv("RECOMP_GPU_SCALE")) >= 1.0)    /* a test scale, as given */
         s_set[S_RES].value = atof(getenv("RECOMP_GPU_SCALE")) > 1.0;   /* (a test value: 1x or match) */
     else {
@@ -460,6 +501,8 @@ void app_menu_boot(void)
     }
 #ifdef __ANDROID__
     if (!s_set[S_RATEKNOWN].value && s_set[S_FPS].value == 0) s_set[S_FPS].value = 2;
+#else
+    s_set[S_RATELOW].value = 0;         /* a PC: for one session, as on Windows (what else it was doing passes) */
 #endif
     s_set[S_RATEKNOWN].value = 1;
     if (getenv("RECOMP_HALO2_SINGLE_VBLANK"))     /* test: 1 = 60 fps, 0 = 30 */
@@ -501,11 +544,11 @@ void app_menu_boot(void)
 /* Between frames on the render thread (part6.c d3d_flip, where the PC applies its settings): hi-res textures on or
  * off. It drops cached textures, so never mid-frame: a draw still holding one crashed (a level, the switch turned
  * off, on and off). */
-#ifdef __ANDROID__
 /* Auto, as on the PC (src/main.c halo2_fps_policy): 60 fps, and 30 once four 5-second windows of play in a row stayed
  * under 52 fps and 45 on average. A window with a pause in it (a load, the menu) is not judged, nor one in which new
  * shaders were still being built (a Unisoc T7280 tablet's first level, 2026-12-25: 30 fps for good after it). Kept for the next
- * start: a device that cannot hold 60 would stutter through the first 20 seconds of every game. */
+ * start: a device that cannot hold 60 would stutter through the first 20 seconds of every game. The Linux game
+ * (2026-12-29) judges each session afresh, and not while its window is behind another one. */
 int app_auto_rate_60(void) { return s_set[S_FPS].value == 2 && g_halo2_single_vblank; }
 void app_auto_rate_drop(const char *why)
 {
@@ -520,6 +563,8 @@ static void auto_rate(void)
     extern int h2_game_in_map(void) __attribute__((weak));
     static struct timespec t0, tl;
     extern unsigned vkr_pipes_behind(void);
+    extern int app_linux_in_front(void) __attribute__((weak));
+    extern int linux_menu_open(void) __attribute__((weak));
     static int frames, slow, paused;
     static unsigned behind;
     static double sum;
@@ -530,6 +575,7 @@ static void auto_rate(void)
     gap = (double)(t.tv_sec - tl.tv_sec) + (t.tv_nsec - tl.tv_nsec) / 1e9;
     tl = t;
     if (gap > 0.5 || !h2_game_in_map || !h2_game_in_map()) paused = 1;
+    if ((app_linux_in_front && !app_linux_in_front()) || (linux_menu_open && linux_menu_open())) paused = 1;
     if (!t0.tv_sec) { t0 = t; frames = 0; paused = 0; behind = vkr_pipes_behind(); return; }
     frames++;
     dt = (double)(t.tv_sec - t0.tv_sec) + (t.tv_nsec - t0.tv_nsec) / 1e9;
@@ -549,13 +595,10 @@ static void auto_rate(void)
     frames = 0;
     paused = 0;
 }
-#endif
 
 void app_menu_flip(void)
 {
-#ifdef __ANDROID__
     auto_rate();
-#endif
     int hr = s_hires_pending, an = s_aniso_pending;
 #ifndef __ANDROID__
     if (an) {
@@ -662,6 +705,28 @@ void app_menu_set_value(const char *name, int value)
             settings_save();
             fprintf(stderr, "[MENU] %s = %d\n", name, s_set[i].value);
         }
+}
+
+/* settings.txt was written outside the game while it runs (the Halo 2 Settings app, a text editor; linux_menu.c
+ * watches its time): what changed there since the game last read or wrote it is applied as the menu applies it, and
+ * what the game itself changed since stays. Returns how many settings changed. The start's own notes (asked, hint,
+ * what Auto found out) are the game's; the Bot row is for tests. */
+int app_menu_follow_file(void)
+{
+    int i, n = 0, now[S_ALL];
+    memcpy(now, s_file, sizeof now);
+    if (!settings_read(now)) return 0;
+    for (i = 0; i < S_ALL; i++) {
+        int was = s_file[i];
+        s_file[i] = now[i];
+        if (now[i] == was || i == S_ASKED || i == S_RATELOW || i == S_RATEKNOWN || i == S_HINT || i == S_BOT) continue;
+        if (now[i] == s_set[i].value) continue;
+        s_set[i].value = now[i];
+        apply(i, 0);
+        n++;
+        fprintf(stderr, "[MENU] %s = %d (changed outside the game)\n", s_set[i].name, now[i]);
+    }
+    return n;
 }
 
 /* a setting's index by its settings.txt name (for app_menu_setting), -1 for none */

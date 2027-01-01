@@ -275,3 +275,16 @@ void recomp_abi_violation_log(uint32_t va, uint32_t ebx0, uint32_t esi0, uint32_
             va, ebx0, g_ebx, esi0, g_esi, edi0, g_edi, esp0, g_esp);
 }
 #endif
+
+/* The settings and menus shared with the game call these (src/h2_bot.c, which is not in this program). No bots play
+ * here, but the player's Bot difficulty has to come through a save of the settings unchanged. */
+volatile int g_h2_bot_difficulty;               /* the levels' bits, 0 = auto */
+int h2_bot_difficulty_follow(int now) { (void)now; return 0; }
+void h2_bot_difficulty_set(int mask) { g_h2_bot_difficulty = mask & 0x3E; }
+int h2_bot_difficulty_of_choice(int v) { return v <= 0 ? 0 : v >= 6 ? 0x3E : 1 << v; }
+int h2_bot_difficulty_choice(int mask)
+{
+    int v;
+    for (v = 0; v < 6; v++) if (h2_bot_difficulty_of_choice(v) == (mask & 0x3E)) return v;
+    return 6;
+}

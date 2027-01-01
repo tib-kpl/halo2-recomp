@@ -114,6 +114,61 @@ static void sp_describe(int slot, SDL_Gamepad *pad)
             SDL_GetGamepadMapping(pad) ? "found" : "none");
 }
 
+/* The original Xbox's own pads (Controller S, the first big one, and their copies) have no shoulder buttons but Black and
+ * White, which Linux's driver (xpad) reports as BTN_C and BTN_Z; SDL's automatic mapping only looks for BTN_TL and BTN_TR,
+ * so the two did nothing (GitHub issue #97). They become the shoulder buttons SDL knows where they sit on the pad, White the
+ * left one and Black the right one, so the menus' tabs go the way of the button. Every other pad's left shoulder is the
+ * game's Black and its right one White, so sdlpad_get turns the two round for these (sp_is_black_white): Black stays Black. */
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/ioctl.h>
+#include <linux/input.h>
+/* SDL's number for a key of this device: its keys in order, those from BTN_JOYSTICK on first; -1: it has none */
+static int sp_key_number(const unsigned char *bits, int key)
+{
+    int i, n = 0;
+#define SP_HAS(k) (bits[(k) >> 3] >> ((k) & 7) & 1)
+    if (key < BTN_JOYSTICK || !SP_HAS(key)) return -1;
+    for (i = BTN_JOYSTICK; i < key; i++) n += SP_HAS(i);
+#undef SP_HAS
+    return n;
+}
+static SDL_JoystickID sp_bw[16];        /* the pads mapped here; an id is never used again */
+static int sp_is_black_white(SDL_JoystickID id)
+{
+    unsigned i;
+    for (i = 0; id && i < sizeof sp_bw / sizeof *sp_bw; i++) if (sp_bw[i] == id) return 1;
+    return 0;
+}
+static void sp_black_white(SDL_JoystickID id)
+{
+    static unsigned next;
+    unsigned char bits[KEY_MAX / 8 + 1] = { 0 };
+    const char *path = SDL_GetJoystickPathForID(id);
+    char *map = SDL_GetGamepadMappingForID(id), *m;
+    int fd, black, white;
+    if (map && path && !strstr(map, "leftshoulder:") && !strstr(map, "rightshoulder:") &&
+        (fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)) >= 0) {
+        if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof bits), bits) >= 0 && sp_key_number(bits, BTN_TL) < 0 &&
+            (black = sp_key_number(bits, BTN_C)) >= 0 && (white = sp_key_number(bits, BTN_Z)) >= 0 &&
+            SDL_asprintf(&m, "%s%sleftshoulder:b%d,rightshoulder:b%d,", map,
+                         *map && map[strlen(map) - 1] == ',' ? "" : ",", white, black) > 0) {
+            bool ok = SDL_SetGamepadMapping(id, m);
+            if (ok) sp_bw[next++ % (sizeof sp_bw / sizeof *sp_bw)] = id;
+            fprintf(stderr, "[PAD] original Xbox pad: Black is button %d, White button %d%s%s\n", black, white,
+                    ok ? "" : ", not set: ", ok ? "" : SDL_GetError());
+            SDL_free(m);
+        }
+        close(fd);
+    }
+    SDL_free(map);
+}
+#else
+static void sp_black_white(SDL_JoystickID id) { (void)id; }
+static int sp_is_black_white(SDL_JoystickID id) { (void)id; return 0; }
+#endif
+
 /* Open every attached gamepad that has no slot yet and that SDL should take. */
 static void sdlpad_open_new(void)
 {
@@ -130,7 +185,9 @@ static void sdlpad_open_new(void)
         if (have || free_slot < 0)
             continue;
         {
-            SDL_Gamepad *pad = SDL_OpenGamepad(ids[i]);
+            SDL_Gamepad *pad;
+            sp_black_white(ids[i]);
+            pad = SDL_OpenGamepad(ids[i]);
             if (!pad) {
                 fprintf(stderr, "[PAD] could not open gamepad %u: %s\n", (unsigned)ids[i], SDL_GetError());
                 continue;
@@ -214,10 +271,13 @@ static int sdlpad_get(DWORD slot, XBOX_INPUT_STATE *pState)
         SDL_GetGamepadButton(c, SDL_GAMEPAD_BUTTON_WEST) ? 255 : 0;
     pState->Gamepad.bAnalogButtons[XBOX_BUTTON_Y] =
         SDL_GetGamepadButton(c, SDL_GAMEPAD_BUTTON_NORTH) ? 255 : 0;
-    pState->Gamepad.bAnalogButtons[XBOX_BUTTON_BLACK] =
-        SDL_GetGamepadButton(c, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) ? 255 : 0;
-    pState->Gamepad.bAnalogButtons[XBOX_BUTTON_WHITE] =
-        SDL_GetGamepadButton(c, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) ? 255 : 0;
+    {
+        int turn = sp_is_black_white(sp_ids[slot]);
+        pState->Gamepad.bAnalogButtons[turn ? XBOX_BUTTON_WHITE : XBOX_BUTTON_BLACK] =
+            SDL_GetGamepadButton(c, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) ? 255 : 0;
+        pState->Gamepad.bAnalogButtons[turn ? XBOX_BUTTON_BLACK : XBOX_BUTTON_WHITE] =
+            SDL_GetGamepadButton(c, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) ? 255 : 0;
+    }
 
     /* SDL trigger axes are 0..32767 -> Xbox analog button 0..255 */
     pState->Gamepad.bAnalogButtons[XBOX_BUTTON_LTRIGGER] =

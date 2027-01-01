@@ -36,6 +36,8 @@ extern void xbox_FramebufferWindowSetFullscreen(int on);
 extern void h2_mouse_apply(void);       /* h2_mouse.c */
 
 static Halo2Settings s_cur;
+static Halo2Settings s_file;     /* settings.ini as this program last read or wrote it (halo2_settings_follow_file) */
+static int s_file_known;
 static int s_loaded;
 static CRITICAL_SECTION s_pending_lock;
 static int s_pending_inited;
@@ -85,6 +87,7 @@ void halo2_settings_defaults(Halo2Settings *s)
     s->anisotropy = 1;
     s->aa = 1;            /* SMAA */
     s->widescreen = 2;     /* 16:9 by default */
+    s->borders = 1;
     s->hires_textures = 1;
     s->mouse_aim = 0;
     s->mouse_sens = 100;
@@ -104,6 +107,7 @@ void halo2_settings_defaults(Halo2Settings *s)
     s->button_prompts = 0;     /* follow the device */
     s->draw_distance = 100;    /* the game's own */
     s->language = H2_LANG_EN;
+    s->bot_difficulty = 0;     /* auto: each bot's learned level */
     s->xlinkkai = 1;           /* used only while XLink Kai runs on this PC */
     s->public_server = 1;      /* the public online servers in Available Games */
     s->motion_blur = 0;
@@ -126,6 +130,7 @@ extern int g_h2_draw_distance;    /* h2_draw_distance.c */
 static int clamp_draw(int v) { return v < 100 ? 100 : (v > 300 ? 300 : v); }
 /* gpu/d3d11_backend.c: motion blur (read every frame) */
 extern void halo2_gpu_set_motion_blur(int on);
+#include "h2_borders.h"
 extern volatile int g_h2_vibration_off;   /* overrides/xinput_device.c */
 void h2_audio_apply(const Halo2Settings *s, int at_start);   /* h2_audio.c */
 static int clamp_vol(int v) { return v < 0 ? 0 : (v > 100 ? 100 : v); }
@@ -160,6 +165,7 @@ static void view_settings(const Halo2Settings *s)
     g_h2_button_prompts = s->button_prompts >= 0 && s->button_prompts <= 6 ? s->button_prompts : 0;
     g_h2_draw_distance = clamp_draw(s->draw_distance);
     halo2_gpu_set_motion_blur(s->motion_blur);
+    h2_borders_set(s->borders);
 }
 
 /* The install folder: the exe's folder, or its parent when that is build-ninja. */
@@ -226,6 +232,7 @@ int halo2_settings_load(Halo2Settings *s)
     s->aa = cfg_get("aa", 1, path) != 0;
     s->widescreen = cfg_get("widescreen", 2, path);
     if (s->widescreen < 0 || s->widescreen > 4) s->widescreen = 2;
+    s->borders = cfg_get("borders", 1, path) != 0;
     s->hires_textures = cfg_get("hires_textures", 1, path) != 0;
     s->mouse_aim = cfg_get_input("mouse_aim", 0, path) != 0;
     s->mouse_sens = clamp_sens(cfg_get_input("mouse_sens", 100, path));
@@ -270,6 +277,8 @@ int halo2_settings_load(Halo2Settings *s)
     if (s->speakers < 0 || s->speakers > 2) s->speakers = 0;
     s->reverb = (int)GetPrivateProfileIntA("audio", "reverb", 1, path) != 0;
     s->language = h2_lang_load(path, h2_voices_default_ini(path));
+    s->bot_difficulty = (int)GetPrivateProfileIntA("gameplay", "bot_difficulty", 0, path);
+    if (s->bot_difficulty < 0 || s->bot_difficulty > 6) s->bot_difficulty = 0;
     return 1;
 }
 
@@ -303,6 +312,7 @@ int halo2_settings_save(const Halo2Settings *s)
     cfg_put("anisotropy", clamp_aniso(s->anisotropy), path);
     cfg_put("aa", s->aa ? 1 : 0, path);
     cfg_put("widescreen", s->widescreen >= 0 && s->widescreen <= 4 ? s->widescreen : 2, path);
+    cfg_put("borders", s->borders ? 1 : 0, path);
     cfg_put("hires_textures", s->hires_textures ? 1 : 0, path);
     cfg_put("frame_rate", s->frame_rate >= 0 && s->frame_rate <= 2 ? s->frame_rate : 0, path);
     cfg_put("smooth_motion", s->smooth_motion ? 1 : 0, path);
@@ -312,6 +322,7 @@ int halo2_settings_save(const Halo2Settings *s)
     cfg_put("draw_distance", clamp_draw(s->draw_distance), path);
     cfg_put("motion_blur", s->motion_blur ? 1 : 0, path);
     h2_lang_save(path, s->language);
+    cfg_put_in("gameplay", "bot_difficulty", s->bot_difficulty >= 0 && s->bot_difficulty <= 6 ? s->bot_difficulty : 0, path);
     cfg_put_in("network", "syslink_consoles", s->syslink_consoles ? 1 : 0, path);
     cfg_put_in("network", "xlinkkai", s->xlinkkai ? 1 : 0, path);
     cfg_put_in("network", "public_server", s->public_server ? 1 : 0, path);
@@ -549,11 +560,20 @@ static void boot_env(const Halo2Settings *s)
     texpack_set_active(s->hires_textures);
 }
 
+/* h2_bot.c: the bots' difficulty (the levels as bits; 0 auto), and the file the programs on this PC share it in */
+extern volatile int g_h2_bot_difficulty;
+int h2_bot_difficulty_follow(int now);
+void h2_bot_difficulty_set(int mask);
+int h2_bot_difficulty_of_choice(int v);
+int h2_bot_difficulty_choice(int mask);
+
 void halo2_settings_boot(void)
 {
     pending_init();
     h2_voices_tidy();                           /* before the language's default is chosen */
     halo2_settings_load(&s_cur);
+    s_file = s_cur;
+    s_file_known = 1;
     boot_env(&s_cur);
     /* The game's language: Halo 2 reads the console's language setting at start (the toolkit answers it from
      * RECOMP_XC_LANGUAGE, the Xbox number: the index + 1). A developer's RECOMP_XC_LANGUAGE wins; a player
@@ -570,7 +590,12 @@ void halo2_settings_boot(void)
     h2_interp_set_enabled(s_cur.smooth_motion);   /* RECOMP_HALO2_INTERP=0/1 overrides it (test builds) */
     view_settings(&s_cur);
     widescreen_boot(s_cur.widescreen);
+    h2_borders_boot(NULL);                      /* the borders folder beside the game */
+    gpu_present_set_border(h2_borders_pixels);
     public_servers_apply(s_cur.public_server);
+    g_h2_bot_difficulty = h2_bot_difficulty_of_choice(s_cur.bot_difficulty);   /* then the shared file's, if any */
+    h2_bot_difficulty_follow(1);
+    s_cur.bot_difficulty = h2_bot_difficulty_choice(g_h2_bot_difficulty);
     s_loaded = 1;
     fprintf(stderr,
             "[SETTINGS] display scale=%s fullscreen=%d vsync=%d aniso=%d aa=%s hires_textures=%d"
@@ -596,6 +621,20 @@ void halo2_settings_copy(Halo2Settings *s)
 {
     if (s)
         *s = *halo2_settings_get();
+}
+
+/* The F1 menu opens: the bots' difficulty as it is now, which the shared file may have changed (a server's web
+ * page, the launcher) */
+void halo2_settings_bot_difficulty_now(void)
+{
+    int v;
+    h2_bot_difficulty_follow(1);
+    v = h2_bot_difficulty_choice(g_h2_bot_difficulty);
+    pending_init();
+    EnterCriticalSection(&s_pending_lock);
+    s_cur.bot_difficulty = v;
+    s_pending.bot_difficulty = v;
+    LeaveCriticalSection(&s_pending_lock);
 }
 
 void halo2_gpu_apply_live(const Halo2Settings *s)
@@ -640,6 +679,7 @@ void halo2_gpu_apply_live(const Halo2Settings *s)
 int halo2_settings_apply(const Halo2Settings *s, int save)
 {
     Halo2Settings t;
+    int old_diff;
 
     if (!s)
         return 0;
@@ -650,6 +690,7 @@ int halo2_settings_apply(const Halo2Settings *s, int save)
     t.anisotropy = clamp_aniso(t.anisotropy);
     t.aa = t.aa ? 1 : 0;
     if (t.widescreen < 0 || t.widescreen > 4) t.widescreen = 2;
+    t.borders = t.borders ? 1 : 0;
     t.hires_textures = t.hires_textures ? 1 : 0;
     t.mouse_aim = t.mouse_aim ? 1 : 0;
     t.mouse_sens = clamp_sens(t.mouse_sens);
@@ -669,6 +710,7 @@ int halo2_settings_apply(const Halo2Settings *s, int save)
     if (t.button_prompts < 0 || t.button_prompts > 6) t.button_prompts = 0;
     t.draw_distance = clamp_draw(t.draw_distance);
     if (t.language < 0 || t.language >= H2_LANG_COUNT) t.language = H2_LANG_EN;
+    if (t.bot_difficulty < 0 || t.bot_difficulty > 6) t.bot_difficulty = 0;
     t.xlinkkai = t.xlinkkai ? 1 : 0;
     t.public_server = t.public_server ? 1 : 0;
     t.motion_blur = t.motion_blur ? 1 : 0;
@@ -680,11 +722,14 @@ int halo2_settings_apply(const Halo2Settings *s, int save)
     t.reverb = t.reverb ? 1 : 0;
     pending_init();
     EnterCriticalSection(&s_pending_lock);
+    old_diff = s_cur.bot_difficulty;
     s_cur = t;
     s_pending = t;
     s_loaded = 1;
     InterlockedExchange(&s_pending_live, 1);
     LeaveCriticalSection(&s_pending_lock);
+    if (t.bot_difficulty != old_diff)          /* only a change of this row: another row's leaves a level set elsewhere */
+        h2_bot_difficulty_set(h2_bot_difficulty_of_choice(t.bot_difficulty));
     h2_mouse_apply();                    /* mouse settings take effect at once */
     h2_interp_set_enabled(t.smooth_motion);   /* smooth motion: from the next frame */
     view_settings(&t);                        /* field of view: from the next frame */
@@ -692,6 +737,10 @@ int halo2_settings_apply(const Halo2Settings *s, int save)
     public_servers_apply(t.public_server);    /* the public servers: listed or not from the next rescan */
     if (save) {
         int ok = halo2_settings_save(&s_cur);
+        halo2_settings_load(&t);
+        EnterCriticalSection(&s_pending_lock);
+        s_file = t;
+        LeaveCriticalSection(&s_pending_lock);
         h2_diag_video("changed in the F1 menu");
         return ok;
     }
@@ -706,10 +755,72 @@ void halo2_settings_set_mic(int mode)
     EnterCriticalSection(&s_pending_lock);
     s_cur.mic_mode = mode;
     s_pending.mic_mode = mode;
+    s_file.mic_mode = mode;
     LeaveCriticalSection(&s_pending_lock);
     xbox_mic_set(s_cur.mic_mode, s_cur.mic_volume, s_cur.mic_auto, s_cur.mic_noise, 1);
     halo2_settings_ini_path(path, sizeof path);
     if (path[0]) cfg_put_in("audio", "mic_mode", mode, path);
+}
+
+int h2_file_changed(const char *path, H2FileWatch *w)
+{
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    unsigned long long t;
+    if (!path[0] || !GetFileAttributesExA(path, GetFileExInfoStandard, &a))
+        return 0;
+    t = ((unsigned long long)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime;
+    if (t == w->seen)
+        return 0;
+    if (t != w->last) {                       /* still being written, perhaps (one key at a time) */
+        w->last = t;
+        return 0;
+    }
+    w->seen = t;
+    return 1;
+}
+
+int halo2_settings_follow_file(Halo2Settings *edit)
+{
+    enum { N = sizeof(Halo2Settings) / sizeof(int) };         /* every field is an int */
+    static H2FileWatch w;
+    H2FileWatch before = w;
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    char path[MAX_PATH];
+    Halo2Settings now, t;
+    int i, n = 0, lang;
+
+    if (!s_file_known)
+        return 0;
+    halo2_settings_ini_path(path, sizeof path);
+    if (!h2_file_changed(path, &w))
+        return 0;
+    halo2_settings_load(&now);
+    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &a) ||
+        (((unsigned long long)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime) != w.seen) {
+        w = before;                           /* written again meanwhile: the next calls read it */
+        return 0;
+    }
+    pending_init();
+    EnterCriticalSection(&s_pending_lock);
+    t = s_cur;
+    lang = t.language;
+    for (i = 0; i < N; i++) {
+        int v = ((const int *)&now)[i];
+        if (v == ((const int *)&s_file)[i])
+            continue;
+        n += v != ((const int *)&t)[i];
+        ((int *)&t)[i] = v;
+        if (edit) ((int *)edit)[i] = v;
+    }
+    s_file = now;
+    LeaveCriticalSection(&s_pending_lock);
+    if (!n)
+        return 0;
+    fprintf(stderr, "[SETTINGS] %d setting%s changed outside the game: taken\n", n, n == 1 ? "" : "s");
+    halo2_settings_apply(&t, 0);
+    if (t.language != lang)
+        h2_tr_set(t.language);                /* the F1 menu at once; the game's text at the next start */
+    return n;
 }
 
 const char *halo2_settings_last_apply(void)

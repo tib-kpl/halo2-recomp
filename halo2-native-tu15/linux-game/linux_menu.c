@@ -46,9 +46,11 @@
 
 /* android/app_menu.c */
 int app_menu_setting_count(void);
+extern int g_halo2_single_vblank;       /* 1 = 60 fps now (app_menu.c) */
 const char *app_menu_setting(int i, int *value, int *lo, int *hi, int *step);
 void app_menu_setting_set(int i, int value);
 int app_menu_match_display_x100(void);
+int app_menu_follow_file(void);
 int app_menu_value(const char *name);
 void app_menu_shown(int on);
 void app_menu_set_value(const char *name, int value);
@@ -88,11 +90,13 @@ static const Text TEXTS[] = {
       "Match display draws at the screen's own height (Steam Deck: 1.67x). 1x, the Xbox's 480 lines, is the "
       "lightest; up to 5x is sharper than the screen, for fast GPUs." },
     { "frame_rate", "Frame rate",
-      "60 fps adds a frame between each of the game's own (smooth motion). 30 fps is the Xbox's speed and the "
+      "Auto plays at 60 fps and drops to 30 if this PC can't keep up. 30 fps is the Xbox's speed and the "
       "lightest on battery." },
     { "vsync", "VSync", "Waits for the monitor's refresh, so the picture doesn't tear." },
     { "widescreen", "Widescreen",
       "Widens the 3D view; the HUD and menus keep their shape. Online with Xbox consoles it shows at most 16:9, as an Xbox does." },
+    { "borders", "Borders",
+      "Fills the space that would be black when the picture's shape is not the screen's. For a picture of your own, see README.txt in the game's borders folder." },
     { "aa", "Anti-aliasing", "SMAA smooths jagged edges at little cost." },
     { "show_fps", "Show FPS", "The frames per second in the top left corner." },
     { "hires_textures", "Hi-res textures",
@@ -135,6 +139,9 @@ static const Text TEXTS[] = {
       "Tilting the controller or handheld up looks down." },
     { "public_server", "Public server",
       "Lists USA West Slayer, the public online server, in System Link's Available Games." },
+    { "bot_difficulty", "Bot difficulty",
+      "How well your bots (Y) play. Auto learns as you beat them; on the other levels they stop learning to fight. "
+      "Mythic reacts faster than a person, Mixed draws Easy to Mythic." },
     /* AUDIO (the PC's AUDIO tab, settings_table.json: the same words, so the same translations) */
     { "speakers", "Speakers",
       "Headphones places the sound all around you; 5.1 sends six channels to a surround system. The game pans sounds front and back from its next start." },
@@ -172,13 +179,13 @@ static const Text TEXTS[] = {
 };
 /* each tab's settings, in order (names: settings.txt's); "*fullscreen" and "*gear" are the window and touch rows */
 static const char *const TAB_ROWS[TAB_COUNT][16] = {
-    { "resolution", "*fullscreen", "vsync", "widescreen", "frame_rate",
+    { "resolution", "*fullscreen", "vsync", "widescreen", "borders", "frame_rate",
 #ifdef H2_BUGCAPTURE
       "show_fps",       /* the capture build only (1.2.7) */
 #endif
       "cutscene_fill" },
     { "hires_textures", "aa", "anisotropy", "smooth_motion", "motion_blur", "draw_distance" },
-    { "fov", "center_crosshair", "button_prompts", "language", "public_server", "*gear" },
+    { "fov", "center_crosshair", "button_prompts", "language", "public_server", "bot_difficulty", "*gear" },
     { "speakers", "reverb", "vol_master", "vol_music", "vol_dialogue", "vol_effects", "vol_ambient",
       "mic_mode", "mic_volume", "mic_auto", "mic_noise" },
     { "pad_jump", "pad_melee", "pad_action", "pad_switch", "pad_grenade_type", "pad_light",
@@ -495,7 +502,10 @@ static void value_text(int r, char *out, size_t n)
         if (v == 1) snprintf(out, n, T("Match display (%.2fx)"), app_menu_match_display_x100() / 100.0);
         else if (v >= 2 && !(v & 1)) snprintf(out, n, "%d.5x", v / 2);     /* 2 = 1.5x, 4 = 2.5x ... */
         else snprintf(out, n, "%dx", v >= 2 ? (v + 1) / 2 : 1);          /* 0 = 1x, 3 = 2x ... 9 = 5x */
-    } else if (!strcmp(name, "frame_rate")) snprintf(out, n, "%d fps", v ? 60 : 30);
+    } else if (!strcmp(name, "frame_rate")) {
+        if (v == 2) snprintf(out, n, T("Auto (%d fps)"), g_halo2_single_vblank ? 60 : 30);     /* what it plays at now */
+        else snprintf(out, n, "%d fps", v ? 60 : 30);
+    }
     else if (!strcmp(name, "fov")) snprintf(out, n, "%d\xC2\xB0", v);
     else if (!strcmp(name, "anisotropy")) { if (v < 2) snprintf(out, n, "%s", T("Off")); else snprintf(out, n, "%dx", v); }
     else if (!strcmp(name, "draw_distance") || !strcmp(name, "mouse_sens") || !strcmp(name, "gyro_sens") || !strncmp(name, "vol_", 4)
@@ -516,6 +526,17 @@ static void value_text(int r, char *out, size_t n)
     else if (!strcmp(name, "zoom_hold")) snprintf(out, n, "%s", T(v ? "Hold" : "Toggle"));
     else if (!strcmp(name, "button_prompts")) snprintf(out, n, "%s", v >= 0 && v <= 6 ? T(PROMPT_NAMES[v]) : "?");
     else if (!strcmp(name, "language")) snprintf(out, n, "%s", v >= 0 && v <= 7 ? LANG_NAMES[v] : "?");
+    else if (!strcmp(name, "bot_difficulty")) {
+        static const char *const D[] = { "Auto", "Easy", "Normal", "Heroic", "Legendary", "Mythic", "Mixed" };
+        extern volatile int g_h2_bot_difficulty;
+        int m = g_h2_bot_difficulty & 0x3E;
+        if (v == 6 && m != 0x3E && (m & (m - 1))) {     /* a list of some levels (a server.ini's): those levels */
+            size_t at = 0;
+            int i;
+            for (i = 1; i <= 5 && at < n; i++)
+                if (m & (1 << i)) at += (size_t)snprintf(out + at, n - at, "%s%s", at ? ", " : "", T(D[i]));
+        } else snprintf(out, n, "%s", v >= 0 && v <= 6 ? T(D[v]) : "?");
+    }
     else if (lo == 0 && hi == 1) snprintf(out, n, "%s", v ? T("On") : T("Off"));
     else snprintf(out, n, "%d", v);
 }
@@ -749,6 +770,8 @@ static int s_hit_row_y0[MAX_VIS], s_hit_row_y1[MAX_VIS], s_hit_rows, s_hit_first
 static int s_hit_slot_x[KB_SLOTS][2];
 static int s_hit_yes[2][4];     /* the prompt's NO and YES */
 static int s_scroll;            /* the first row shown */
+/* s_quit 7: Bot difficulty leaves Auto, where the bots stop learning to fight (overlay.c diff_ask): the level asked about */
+static int s_diff_ask;
 static int s_quit_only;         /* the ESC prompt: only "Quit Halo 2?", no settings behind it */
 /* s_quit 5: a server's maps this game lacks (h2_maps.c), alone over the game like the ESC prompt */
 static int s_maps_kind;
@@ -762,8 +785,8 @@ static volatile int s_quitting; /* yes was said: saving the campaign, then the g
 /* the Yes/No box (the quit prompt, the firewall question) at bx, by */
 static void draw_prompt_box(int bx, int by, int bw, int bh)
 {
-    int fw = s_quit == 3, rs = s_quit == 4, mp = s_quit == 5, big = fw || rs, i;
-    const char *q = mp ? s_maps_title : fw ? T("Allow System Link through the firewall?") : rs ? T("RESTART GAME") : T("Quit Halo 2?");
+    int fw = s_quit == 3, rs = s_quit == 4, mp = s_quit == 5, bd = s_quit == 7, big = fw || rs || bd, i;
+    const char *q = mp ? s_maps_title : fw ? T("Allow System Link through the firewall?") : rs ? T("RESTART GAME") : bd ? T("BOT DIFFICULTY") : T("Quit Halo 2?");
     chamfer(bx, by, bx + bw, by + bh, U(18), C_PANEL, C_LIT_EDGE, U(2) > 0 ? U(2) : 1);
     {
         float px = (float)U(26), tw = text_w(q, px), room = bw - 2 * U(20);
@@ -771,6 +794,9 @@ static void draw_prompt_box(int bx, int by, int bw, int bh)
         text(bx + (bw - tw) / 2, by + U(22), q, px, C_WHITE);
     }
     if (mp) text_wrap(bx + U(30), by + U(66), bw - U(60), s_maps_msg, (float)U(18), C_TEXT, U(24), 6);
+    else if (bd)
+        text_wrap(bx + U(30), by + U(66), bw - U(60), T("Bots stop learning to fight on a fixed level: their skill does not grow until you go back to Auto. What they have learned is kept. Use this level?"),
+                  (float)U(18), C_TEXT, U(25), 4);
     else if (fw) {
         char m[240];
         snprintf(m, sizeof m, T("This PC's firewall (%s) blocks the answers of other machines, so their System Link "
@@ -1034,7 +1060,7 @@ static void draw_menu(void)
 
     /* the quit prompt over the list */
     if (s_quit) {
-        int big = s_quit == 3 || s_quit == 4;
+        int big = s_quit == 3 || s_quit == 4 || s_quit == 7;
         int bw = U(big ? 600 : 440), bh = U(big ? 250 : 170);
         draw_prompt_box((pw - bw) / 2, U(big ? 110 : 160), bw, bh);
     }
@@ -1069,16 +1095,12 @@ static int s_fps_shown = -1;
 static uint32_t s_fps_frames;
 static uint64_t s_fps_t;
 
-static int fps_setting(void)
+static int fps_setting(void)            /* fps_counter: settings.txt only, no row (app_menu.c) */
 {
 #ifdef H2_BUGCAPTURE
-    int i, n = app_menu_setting_count(), v = 0;
-    for (i = 0; i < n; i++) {
-        const char *name = app_menu_setting(i, &v, NULL, NULL, NULL);
-        if (name && !strcmp(name, "show_fps")) return v;
-    }
+    if (app_menu_value("show_fps") == 1) return 1;
 #endif
-    return 0;
+    return app_menu_value("fps_counter") == 1;
 }
 
 static int fps_overlay(uint32_t sh, VkrOverlay *o)
@@ -1515,6 +1537,14 @@ static void change(int dir)
         }
         if (v < lo) v = lo;
         if (v > hi) v = hi;
+        if (!strcmp(name, "bot_difficulty") && v && !app_menu_value(name)) {    /* off Auto: only after a YES */
+            s_diff_ask = v;
+            s_quit = 7;
+            s_quit_yes = 0;
+            s_dirty = 1;
+            fprintf(stderr, "[MENU] bot difficulty %d: asking, the bots stop learning to fight\n", v);
+            return;
+        }
         app_menu_setting_set(row->setting, v);
     } else if (row->kind == R_FULLSCREEN) {
         app_linux_fullscreen(!(app_linux_fullscreen(-1) > 0));
@@ -1661,6 +1691,13 @@ static void press(void)
     if (s_quit == 3) { fw_answer(s_quit_yes); return; }
     if (s_quit == 5) { maps_answer(s_quit_yes); return; }
     if (s_quit == 6) { h2_vote_cast(s_vote_sel); h2_vote_get(&s_vote); s_dirty = 1; return; }
+    if (s_quit == 7) {
+        if (s_quit_yes) app_menu_set_value("bot_difficulty", s_diff_ask);
+        fprintf(stderr, "[MENU] bot difficulty %d: %s\n", s_diff_ask, s_quit_yes ? "yes" : "no, still auto");
+        s_quit = 0;
+        s_dirty = 1;
+        return;
+    }
     if (s_quit == 4) {
         if (s_quit_yes) {
             s_restart_wanted = 1;
@@ -1729,6 +1766,52 @@ static void hold(int dir)
         move(dir);
         s_hold_next = SDL_GetTicks() + 400;
     }
+}
+
+/* path was written by anyone and then left alone for one look: 1, once. The first look only takes its time. */
+typedef struct { int known; struct timespec seen, last; } FileWatch;
+static int same_time(const struct timespec *a, const struct timespec *b) { return a->tv_sec == b->tv_sec && a->tv_nsec == b->tv_nsec; }
+static int file_changed(const char *path, FileWatch *w)
+{
+    struct stat st;
+    memset(&st, 0, sizeof st);
+    if (stat(path, &st) != 0 && w->known) return 0;
+    if (!w->known) { w->known = 1; w->seen = w->last = st.st_mtim; return 0; }
+    if (same_time(&st.st_mtim, &w->seen)) return 0;
+    if (!same_time(&st.st_mtim, &w->last)) { w->last = st.st_mtim; return 0; }
+    w->seen = st.st_mtim;
+    return 1;
+}
+
+/* The Halo 2 Settings app (settings_app.py) saved while the game runs: its changes are taken, and an open menu shows
+ * them, so the menu's next change no longer writes the old values back over them. On the main thread, as every
+ * change of a setting; app_linux.c calls it between events. */
+void linux_menu_follow_files(void)
+{
+    static FileWatch set, keys;
+    static Uint64 last;
+    char root[2048], p[2200];
+    Uint64 now = SDL_GetTicks();
+    int full, was;
+    if (last && now - last < 500) return;
+    last = now ? now : 1;
+    install_root(root, sizeof root);
+    pthread_mutex_lock(&s_lock);
+    if (s_lang_running < 0) s_lang_running = app_menu_value("language");   /* the game's start */
+    was = full = app_menu_value("fullscreen");
+    snprintf(p, sizeof p, "%s/settings.txt", root);
+    if (file_changed(p, &set) && app_menu_follow_file()) {
+        full = app_menu_value("fullscreen");
+        if (s_open) { rows_build(); s_dirty = 1; }
+    }
+    snprintf(p, sizeof p, "%s/data/keymap.ini", root);
+    if (file_changed(p, &keys)) {             /* this menu's own saves come by here too: the same keys again */
+        if (s_open && !s_listen) { keys_load(); s_dirty = 1; }
+        linux_keys_changed();
+        fprintf(stderr, "[MENU] key map read again\n");
+    }
+    pthread_mutex_unlock(&s_lock);
+    if (full != was) app_linux_fullscreen(full);
 }
 
 static void open_menu(void)

@@ -86,6 +86,8 @@ static void story_keep(V3 me)       /* on every step: written when the group cha
     story_file(path, sizeof path);
     if ((f = fopen(path, "w"))) { fprintf(f, "%s %d %.1f %.1f %.1f %u\n", map, g, me.x, me.y, me.z, been); fclose(f); }
 }
+static DWORD s_ckp_back;      /* h2_ckpt.inc */
+static int s_res_g = -1; static uint32_t s_res_been;      /* the group the story file named at the load */
 static void story_resume(V3 me)
 {
     char path[MAX_PATH], m[64];
@@ -93,7 +95,7 @@ static void story_resume(V3 me)
     unsigned been = 0;
     float x, y, z;
     FILE *f;
-    s_sw_been = 0;
+    s_sw_been = 0; s_res_g = -1;
     story_file(path, sizeof path);
     if (!(f = fopen(path, "r"))) return;
     if (fscanf(f, "%63s %d %f %f %f %u", m, &g, &x, &y, &z, &been) >= 2 && !strcmp(m, s_mem_map) && g > 0 && g < s_st_groups && s_prog_n > 0 && dist3d(me, prog_v(0)) > 12.0f) {
@@ -106,7 +108,7 @@ static void story_resume(V3 me)
             }
             if (g != was) { been = (2u << g_h2_ng_bsp) - 1; bot_log("[BOT] story: the level was started over: not group %d\n", was + 1); }
         }
-        s_st_g = g; s_sw_been = been;
+        s_st_g = g; s_sw_been = been; s_res_g = g; s_res_been = been;
         bot_log("[BOT] story: a game loaded in the middle: on from group %d of %d\n", g + 1, s_st_groups);
     }
     fclose(f);
@@ -168,6 +170,115 @@ static DWORD s_sv_ran_t;
 static int s_sv_ran, s_sv_ran_hi = -1, s_sv_last = -1;      /* ran to this one and it did not save (they are too near): the one after it */
 static float door_open(V3 at);
 static int yard_brutes(void); static int s_walk_out;
+static DWORD s_hh_t;
+/* The Arbiter's hangar: the way on is a door under the lift, shut until its waves are beaten (2026-12-28: 6 deaths against it) */
+static int hangar_shut(V3 me)
+{
+    static DWORD t; static int v; DWORD now = GetTickCount();
+    if (!s_solo || g_h2_ng_bsp != 3 || me.z < 39.0f || me.z > 62.0f || !strstr(s_mem_map, "04a_gasgiant")) return 0;
+    if (now - t > 500) {      /* it opens by itself when he comes near, once the waves are beaten: shut before the big door's panel, or when he stood at it and it stayed shut */
+        static DWORD at_t, shut_t; float o = door_open(v3(125.4f, 0.0f, 40.8f)), big = door_open(v3(150.2f, 0.0f, 43.8f));
+        t = now;
+        if (dist2d(me, v3(125.6f, 0.0f, 0.0f)) > 1.3f || me.z > 41.5f || o >= 0.3f) at_t = now;
+        if (o >= 0.3f) shut_t = 0; else if (now - at_t > 2500) shut_t = now;
+        v = o >= 0.0f && o < 0.3f && ((big >= 0.0f && big < 0.3f) || (shut_t && now - shut_t < 45000));
+        { static int was = -1; if (v != was) { was = v; bot_log("[BOT] story: the hangar's way out: %s (door %.2f, big door %.2f)\n", v ? "shut" : "open or not tried", o, big); } }
+    }
+    return v;
+}
+/* back in it with the big door open: at once, unseen and with whole shields, out by the door under the lift and down round two corners
+ * (2026-12-28: every 20 s a death among six of them, 8 from the door) */
+static int s_hl_n; static DWORD s_hl_t;      /* how many stand in that doorway and behind it */
+static int hangar_lane(DWORD now) { return now - s_hl_t < 1500 ? s_hl_n : 0; }
+/* living enemies in a ball, by the objects: foes_at's list leaves out those not awake yet */
+static int foes_obj(V3 mid, float rad)
+{
+    uint32_t size, hw, data, i; int n = 0;
+    if (!pool(0x4ECBD0, &size, &hw, &data)) return 0;
+    for (i = 0; i < hw; i++) {
+        uint32_t e = data + i * size, obj;
+        if (!MEM16(e) || MEM8(e + 3) != 0 || !(obj = MEM32(e + 8)) || (MEMF(obj + 0xEC) <= 0.0f && MEMF(obj + 0xF0) <= 0.0f)) continue;
+        if (dist3d(v3_at(obj + 0x30), mid) < rad && teams_enemy((int16_t)MEM16(s_mine_obj + 0x138), (int16_t)MEM16(obj + 0x138))) n++;
+    }
+    return n;
+}
+/* on its lower deck with both doors open (2026-12-28: three or four in the doorway, six on the deck above who jump down after 8 s) */
+static int hangar_done(V3 me, DWORD now)
+{
+    static DWORD look; static int was = -1;
+    if (!s_solo || g_h2_ng_bsp != 3 || me.z < 39.0f || me.z > 44.0f || me.x < 126.0f || !strstr(s_mem_map, "04a_gasgiant")) return 0;
+    if (hangar_shut(me) || door_open(v3(150.2f, 0.0f, 43.8f)) < 0.3f) return 0;
+    if (now - look > 300) {
+        look = s_hl_t = now; s_hl_n = foes_obj(v3(123.0f, 0.0f, 39.6f), 6.5f);
+        if (s_hl_n != was) { was = s_hl_n; bot_log("[BOT] story: the hangar: %d in the way out\n", s_hl_n); }
+    }
+    return 1;
+}
+static int hangar_rods(DWORD now)      /* still at it from there: rods left, or time for the first gun */
+{
+    int rods = kind_has(s_mine_obj, "flak_cannon") && now - s_rods_t < 2500 && foes_obj(v3_at(s_mine_obj + 0x30), 16.0f) > 0;
+    return now - s_life_t < 45000 && (rods || (s_hl_n > 1 && now - s_life_t < 9000));
+}
+static int hangar_out(V3 me, DWORD now)
+{
+    static DWORD went; int a;
+    if (!hangar_done(me, now) || hangar_rods(now) || s_my_sh < 0.6f || (went && now - went < 15000 && went > s_life_t) || (a = ng_near(v3(126.5f, -8.5f, 35.5f), 1.5f, 1.0f)) < 0) return 0;
+    went = now; s_push_at = ng_v(a);
+    return 1;
+}
+/* its fight: from the corridor behind the lift, a wall between him and the hangar, two openings at its ends (2026-12-28: 15 deaths in the
+ * open at the lift's foot, 15 s each; Sentinels and Heretics shoot each other meanwhile). Out again once few are left or after a while */
+static int hangar_hold(V3 me, DWORD now, V3 *g)
+{
+    static const V3 spot = { 119.5f, 0.0f, 42.3f }; static DWORD life, in_t, off_t, said; int a, foes = s_visible_t && now - s_visible_t < 6000;
+    if (hangar_done(me, now) && hangar_rods(now)) {      /* the rod gun by his feet, and rods into the doorway from there */
+        s_hh_t = now; s_push_t = 0; s_dash = 0; *g = me;
+        return 1;
+    }
+    if (!hangar_shut(me) || me.z > 46.0f) return 0;
+    if (life != s_life_t) { life = s_life_t; in_t = 0; off_t = 0; }
+    if (off_t && now - off_t < 20000 && s_my_sh > 0.4f) return 0;
+    if (dist2d(me, spot) > 14.0f && s_my_sh > 0.4f) return 0;
+    if (!(foes && (s_near_n >= 3 || s_my_sh < 0.5f)) && s_my_sh > 0.9f) { if (in_t) { in_t = 0; off_t = now; } return 0; }
+    if (!in_t) { in_t = now; bot_log("[BOT] story: the hangar: fighting from the corridor behind the lift (%d near)\n", s_near_n); }
+    if (now - in_t > 90000 && s_my_sh > 0.9f) { in_t = 0; off_t = now; bot_log("[BOT] story: the hangar: out of the corridor again\n"); return 0; }
+    if ((a = ng_near(spot, 1.5f, 1.0f)) < 0) return 0;
+    s_hh_t = now; s_push_t = 0; s_dash = 0;
+    *g = dist2d(me, spot) < 0.9f ? me : ng_v(a);
+    if (now - said > 15000) { said = now; bot_log("[BOT] story: the hangar: %.1f from the corridor, %d near\n", dist2d(me, spot), s_near_n); }
+    return 1;
+}
+/* under the hangar the game saved in the middle of twelve of them: back round the corner to the corridor he came by, where they come
+ * a few at a time (2026-12-28: 20 deaths in there, 12 s each; the life fought from that corridor went on for five minutes) */
+static int under_hold(V3 me, DWORD now, V3 *g)
+{
+    static DWORD life = 1, on, at_t, look, off_t; static int left;
+    int a;
+    if (!s_solo || !strstr(s_mem_map, "04a_gasgiant") || me.x < 116.0f || me.x > 149.0f || fabsf(me.y) > 12.0f || me.z < 34.5f || me.z > 38.4f) { on = 0; return 0; }
+    if (now - look > 300 || !look) { look = now; left = foes_obj(v3(141.0f, 0.0f, 35.8f), 14.0f); }
+    if (life != s_life_t) { life = s_life_t; on = 0; off_t = 0; }
+    if (!on) {
+        if (left < 5 || me.x < 126.0f || solo_lessons(me) < 3 || all_empty(s_mine_obj) || (off_t && now - off_t < 45000)) return 0;
+        on = now; at_t = 0; bot_log("[BOT] story: %d of them in this room: back to the corridor, fighting from there\n", left);
+    }
+    if (left <= 3 || all_empty(s_mine_obj) || now - on > 240000 || (at_t && now - at_t > 12000 && now - s_visible_t > 12000 && s_my_sh > 0.95f)) { on = 0; off_t = now; bot_log("[BOT] story: out of the corridor again, %d left\n", left); return 0; }
+    if ((a = ng_near(v3(120.3f, -9.9f, 37.0f), 1.5f, 1.0f)) < 0) return 0;
+    *g = ng_v(a); s_hh_t = now; s_push_t = 0; s_push_hard = 0; s_dash = 0;
+    if (dist2d(me, *g) < 1.8f && !at_t) { at_t = now; bot_log("[BOT] story: in the corridor after %.0f s, shields %.2f\n", (now - on) / 1000.0f, s_my_sh); }
+    return dist2d(me, *g) > (at_t ? 3.5f : 1.8f);
+}
+static void hangar_stage(V3 me, DWORD now)
+{
+    static DWORD t; int i, a = -1, b = -1;
+    if (now - t < 5000 || !hangar_shut(me)) return;
+    t = now;
+    for (i = 0; i < s_st_n; i++) { if (a < 0 && !strncmp(s_st[i].nm, "hangar_her", 10)) a = s_st[i].g; if (b < 0 && !strncmp(s_st[i].nm, "first_hall", 10)) b = s_st[i].g; }
+    for (i = 0; i < s_st_n; i++) if (!s_st[i].done && s_st[i].at.z < 39.5f && s_st[i].at.z > 34.0f && a >= 0 && s_st[i].g == a) { s_st[i].done = 1; s_st_skip = 1; }      /* behind that door */
+    if (a < 0 || b < 0 || s_st_g < b) return;
+    for (i = 0; i < s_st_n; i++) if (s_st[i].g >= a) s_st[i].done = 0;
+    s_st_g = a; s_st_skip = 1;
+    bot_log("[BOT] story: the hangar's door is still shut: back to group %d\n", a + 1);
+}
 static int save_find(V3 me, V3 *out)
 {
     int a = ng_near(me, 1.5f, 0.9f), i, j, hit = -1;
@@ -176,6 +287,8 @@ static int save_find(V3 me, V3 *out)
     if (s_hood_off) return 0;      /* on its way into a tank it won */
     if (cliffs_out() && s_sv_hi >= 0 && s_sv_hi < 15 && s_sv_n > 15 && me.x > 170.0f && me.x < 236.0f && me.y > 0.0f && me.y < 62.0f && me.z < 17.0f) { s_sv_hi = 15; bot_log("[BOT] story: Uprising's last yard: no save place left, only the way out\n"); }
     if (a < 0 || s_sv_hi < 0 || story_flood(a) < 200) return 0;
+    int shut = hangar_shut(me);
+    if (GetTickCount() - s_hh_t < 1500) return 0;      /* holding the corridor */
     if (strstr(s_mem_map, "07a_") && me.z > 20.0f && me.y < -123.0f && door_open(v3(-216.5f, -124.2f, 21.3f)) >= 0 && door_open(v3(-216.5f, -124.2f, 21.3f)) < 0.5f) return 0;      /* the council chamber: shut in until they are all dead */
     for (i = 0; i < g_h2_ng_n; i++) {
         V3 q = ng_v(i), h = q;
@@ -183,10 +296,10 @@ static int save_find(V3 me, V3 *out)
         if (s_st_reach[i] != 1 || d >= best || d < 0.5f) continue;
         if (strstr(s_mem_map, "06a_sentinelwalls") && q.z < me.z - 2.5f) continue;      /* under a floor whose plug is still in */
         h.z += 0.4f;
-        for (j = (s_sv_ran > s_sv_hi ? s_sv_ran : s_sv_hi) + 1; j < s_sv_n && s_sv_g[j] <= s_sv_g[s_sv_hi] + 3 + (s_sv_ran > s_sv_hi ? 1 : 0); j++) if (d + 12.0f * (s_sv_g[j] - s_sv_g[s_sv_hi] - 1) < best && (s_box_m = 1.0f, box_in(s_sv[j], h))) { best = d + 12.0f * (s_sv_g[j] - s_sv_g[s_sv_hi] - 1); hit = j; *out = q; break; }      /* the next one rather than the one after */
+        for (j = (s_sv_ran > s_sv_hi ? s_sv_ran : s_sv_hi) + 1; j < s_sv_n && s_sv_g[j] <= s_sv_g[s_sv_hi] + 3 + (s_sv_ran > s_sv_hi ? 1 : 0); j++) if (!((shut || (hangar_lane(GetTickCount()) > 1 && hangar_rods(GetTickCount()))) && s_sv_g[j] >= 7) && d + 12.0f * (s_sv_g[j] - s_sv_g[s_sv_hi] - 1) < best && (s_box_m = 1.0f, box_in(s_sv[j], h))) { best = d + 12.0f * (s_sv_g[j] - s_sv_g[s_sv_hi] - 1); hit = j; *out = q; break; }      /* the next one rather than the one after */
     }
     s_box_m = 0.0f; s_sv_last = hit;
-    if (hit < 0 && flood_drive() && me.z < -150.0f && me.x > 395.0f && (i = ng_near(v3(431.0f, -28.0f, -192.8f), 2.5f, 1.5f)) >= 0 && s_st_reach[i] == 1) {      /* the last of the drive: out by its doors, whoever is about */
+    if (hit < 0 && flood_drive() && me.z < -150.0f && me.x > 395.0f && !(me.x > 428.5f && fabsf(me.y + 28.0f) < 3.0f) && (i = ng_near(v3(431.0f, -28.0f, -192.8f), 2.5f, 1.5f)) >= 0 && s_st_reach[i] == 1) {      /* the last of the drive: out by its doors, whoever is about */
         *out = ng_v(i); bot_log("[BOT] story: running for the way out at %.1f %.1f %.1f (%.0f away)\n", out->x, out->y, out->z, dist3d(*out, me)); return 1;
     }
     if (hit < 0 && cliffs_out() && s_sv_hi >= 15 && (now_riding() || yard_brutes() <= 1) && (i = ng_near(v3(174.0f, 11.5f, 12.2f), 2.5f, 2.5f)) >= 0 && s_st_reach[i] == 1) {      /* Uprising's last stretch: out by its far end */
@@ -228,9 +341,10 @@ static int s_run_dead, s_run_hi = -1;
 static int run_hold(V3 me, DWORD now, V3 *g)
 {
     static DWORD life; static V3 at; static int cnt, told;
-    if (!s_solo) return 0;
+    if (!s_solo || s_all_empty || all_empty(s_mine_obj)) return 0;      /* nothing to hold it with */
     if (s_run_hi != s_sv_hi) { s_run_hi = s_sv_hi; s_run_dead = 0; cnt = 0; }
     if (life != s_life_t) { life = s_life_t; at = me; told = 0; if (s_run_dead >= 3 && ++cnt > 2) { cnt = 0; s_run_dead = 0; } }
+    if (cnt && s_ck_seen_t && (int)(s_ck_seen_t - life) > 3000) { cnt = 0; s_run_dead = 0; bot_log("[BOT] story: a new checkpoint: no more holding here\n"); }
     if (s_run_dead < 3 || !cnt || now - life > 240000 || (now - life > 20000 && now - s_visible_t > 8000)) return 0;
     if (!told) { told = 1; bot_log("[BOT] story: %d runs from here ended in death: holding at %.1f %.1f and letting them come (%d of 2)\n", s_run_dead, at.x, at.y, cnt); }
     if (g) *g = at;
@@ -266,9 +380,24 @@ static void got_place(V3 me, DWORD now)
     if (dist2d(s_life_at, me) > 8.0f && dist3d(s_life_at, me) < 24.0f) { s_got_at = s_life_at; bot_log("[BOT] story: it saves with nobody near: back to where this life began, %.1f %.1f\n", s_got_at.x, s_got_at.y); }
     else bot_log("[BOT] story: it saves with nobody near, but there is nowhere to go back to (began %.1f away)\n", dist3d(s_life_at, me));
 }
+/* nobody in it has to die, by its script: Outskirts from the Hunters' door on */
+static int open_level(void) { return (s_sv_hi >= 4 && strstr(s_mem_map, "03a_oldmombasa")) || ((g_h2_ng_bsp == 0 || (g_h2_ng_bsp == 1 && s_sv_hi < 10)) && strstr(s_mem_map, "03b_newmombasa") /* bridge, tunnel, park: stages start by arriving (e18-e20), nobody has to die before the hospital square */); }
 /* 1: on its way to one (s_push_t set) */
+/* back with every gun empty at a place that keeps killing him (2026-12-28, under The Arbiter's hangar: held it, or walked back to them for a gun) */
+static int dry_start(V3 me, DWORD now)
+{
+    static DWORD life, look;
+    int on = life == s_life_t && s_dry_run > s_life_t && now - s_dry_run < 40000 && s_my_sh > 0.0f && s_got_t > s_dry_run;      /* there, and still nothing to shoot with: on to the next one */
+    if (!s_solo || (!on && (life == s_life_t || now - s_life_t > 6000)) || now - look < 200 || s_ng_tank == 1) return 0;
+    look = now;
+    if (MEM32(s_mine_obj + 0x14) != NONE_IDX || solo_lessons(me) < 3 || !all_empty(s_mine_obj)) return 0;
+    life = s_life_t;
+    return 1;
+}
+static DWORD s_wait_t;      /* waiting for them in a good place: no run for a save place now */
 static int save_push(V3 me, DWORD now)
 {
+    if (now - s_wait_t < 1000) { s_push_t = 0; return 0; }
     static V3 round_at;
     static DWORD round_t, in_t, none_t;
     int j;
@@ -291,6 +420,16 @@ static int save_push(V3 me, DWORD now)
             if (life != s_life_t && !(s_run_t && now - s_run_t < 1000) && box_in(s_sv[s_sv_hi], h)) { life = s_life_t; if (now - s_life_t > 4000) { got_place(me, now); s_push_t = 0; bot_log("[BOT] story: at the save place %d again: holding it\n", s_sv_hi + 1); } }
         }
     }
+    hangar_stage(me, now);
+    if (s_ckp_back && now - s_ckp_back > 1500) {      /* the kept checkpoint is in: the menu save's place, seen for a moment before it, says nothing (Delta Halo: from the grotto back to the bridge) */
+        int i;
+        s_ckp_back = 0; s_sv_hi = -1; s_push_t = 0;
+        if (s_res_g >= 0 && s_res_g < s_st_groups) {
+            for (i = 0; i < s_st_n; i++) s_st[i].done = s_st[i].g < s_res_g;
+            s_st_g = s_res_g; s_sw_been = s_res_been;
+            bot_log("[BOT] story: the kept checkpoint is in: on from group %d of %d\n", s_st_g + 1, s_st_groups);
+        }
+    }
     if (s_sv_hi < 0 && s_sv_n) {      /* a game loaded: the save place it is nearest to is where it has got to */
         static DWORD look_t;
         uint32_t d = ob_scnr();
@@ -304,9 +443,10 @@ static int save_push(V3 me, DWORD now)
                 m = v3(r.x + f.x * x.x * 0.5f - f.y * x.y * 0.5f, r.y + f.y * x.x * 0.5f + f.x * x.y * 0.5f, me.z);
                 if (flood_drive() && me.z < -150.0f && r.z < -150.0f) { if (m.x < me.x - 3.0f) { best = dist2d(m, me); hit = j; } continue; }      /* that level runs from west to east */
                 if (s_sv_e[j] - 1 > s_st_g + 2 && strstr(s_mem_map, "08b_")) continue;
-                if (s_sv[j] < (int)MEM32(d + 0x108) && fabsf(r.z - me.z) < 6.0f && dist2d(m, me) < best) { best = dist2d(m, me); hit = j; }
+                if (s_sv[j] >= (int)MEM32(d + 0x108) || fabsf(r.z - me.z) >= 6.0f || me.z > r.z + x.z + 0.5f || (r.z > me.z + 2.0f && strstr(s_mem_map, "04a_gasgiant"))) continue;      /* not one on a floor below (The Arbiter: riding the lift, it took the hall under it and skipped the hangar) */
+                { V3 h = me; float dd = dist2d(m, me); h.z += 0.4f; if (box_in(s_sv[j], h)) dd = 0.0f; if (dd < best) { best = dd; hit = j; } }
             }
-            if (hit >= 0) { while (hit + 1 < s_sv_n && s_sv_g[hit + 1] == s_sv_g[hit]) hit++; if (cliffs_out() && s_sv_n > 15 && me.x > 170.0f && me.x < 236.0f && me.y > 0.0f && me.y < 62.0f && me.z < 17.0f) hit = 15; s_sv_hi = hit; save_stage(hit); bot_log("[BOT] story: near the save place %d of %d (%.0f away): on from there\n", hit + 1, s_sv_n, best); }
+            if (hit >= 0) { while (hit + 1 < s_sv_n && s_sv_g[hit + 1] == s_sv_g[hit]) hit++; if (cliffs_out() && s_sv_n > 15 && ((me.x > 170.0f && me.x < 236.0f && me.y > 0.0f && me.y < 62.0f && me.z < 17.0f) || (me.x >= 236.0f && me.x < 262.0f && me.y > 34.0f && me.y < 56.0f && me.z < 25.0f))) hit = 15;      /* from the save above the yard: down into it, not back up the road (every second life, 2026-12-29) */ s_sv_hi = hit; save_stage(hit); bot_log("[BOT] story: near the save place %d of %d (%.0f away): on from there\n", hit + 1, s_sv_n, best); }
         }
     }
     { static DWORD lf = 1; static V3 was;      /* a new life, or put somewhere else at once (a game loaded) */
@@ -317,6 +457,7 @@ static int save_push(V3 me, DWORD now)
         int a = ng_near(s_flights[s_fly_k].foot, 1.5f, 1.5f);      /* landed among them: straight to where the script waits */
         if (a >= 0) { s_push_at = ng_v(a); s_push_t = now; s_push_d = dist3d(me, s_push_at); bot_log("[BOT] flight: on foot, running for %.1f %.1f %.1f (%.0f away)\n", s_push_at.x, s_push_at.y, s_push_at.z, s_push_d); }
     }
+    static DWORD sunk_life;
     if (cliffs_out() && s_push_t) {      /* got on a Ghost on the way: the time starts again, and no turning back (2026-12-27: turned round half way) */
         static DWORD rode;
         if (now - s_st_riding < 500) { if (now - rode > 3000) { s_push_t = now; s_push_d = dist3d(me, s_push_at); s_push_hard = 1; } rode = now; }
@@ -325,7 +466,7 @@ static int save_push(V3 me, DWORD now)
         const char *why = NULL;
         float left = dist3d(me, s_push_at);
         if (s_life_t > s_push_t) why = "died";
-        else if (!s_push_hard && !(flood_drive() && now - s_st_riding < 500) && s_my_sh < 0.05f && s_my_body < 0.8f && left > 35.0f) why = "shields gone";
+        else if (!s_push_hard && !((flood_drive() || drive_on()) && now - s_st_riding < 500) && s_my_sh < 0.05f && s_my_body < 0.8f && left > 35.0f) why = "shields gone";
         else if (now - s_push_t > (DWORD)(15000 + s_push_d * 700.0f + (left < 30.0f ? 30000.0f : 0.0f))) why = "took too long";
         else if (left < 1.2f) why = "there";
         else if (foes_end() && !s_push_hard && s_crowd >= 3 && left > 4.0f && now - s_push_t > 1500) why = "met a crowd, fighting them from here";      /* Gravemind's garden: past six and into the open, twice */
@@ -336,21 +477,32 @@ static int save_push(V3 me, DWORD now)
                 if (save_find(me, &s_push_at)) { s_push_t = now; s_push_d = dist3d(me, s_push_at); }
             }
         }
+    } else if (hangar_out(me, now)) {
+        s_push_t = now; s_push_d = dist3d(me, s_push_at); s_push_hard = 1; s_rush_t = now; round_t = now;
+        bot_log("[BOT] story: the hangar is done: a run for its way out and down (%.0f away)\n", s_push_d);
+    } else if (dry_start(me, now) && save_find(me, &s_push_at)) {
+        s_push_t = now; s_push_d = dist3d(me, s_push_at); s_push_hard = 1; s_rush_t = now; s_dry_run = now; round_t = now;
+        bot_log("[BOT] story: nothing to shoot with and they are round me: straight for the save place %d (%.0f away)\n", s_sv_hi + 2, s_push_d);
     } else if (g_h2_ng_bsp == 1 && s_sv_hi == 3 && me.z > 62.0f && me.x > 140.0f && s_my_sh > 0.95f && now - s_life_t < 6000 && solo_lessons(me) >= 4 && strstr(s_mem_map, "08a_") && save_find(me, &s_push_at)) {
         /* Uprising's stair tower: back at its top with eight Brutes below: unseen past them all, to the Elites' next save place */
         s_push_t = now; s_push_d = dist3d(me, s_push_at); s_push_hard = 1; s_rush_t = now; round_t = now;
+    } else if (g_h2_ng_bsp == 1 && me.x < 3.0f && me.x > -30.0f && s_my_sh > 0.95f && now - s_life_t > 500 && now - s_life_t < 9000 && sunk_life != s_life_t && solo_lessons(me) >= 2 && strstr(s_mem_map, "05b_") && save_find(me, &s_push_at)) {
+        /* Regret's sunken chamber: more and more come as he goes in, but its far doors open as soon as he is there: a run, two lives of three */
+        static int nth;
+        sunk_life = s_life_t;
+        if (nth++ % 3 < 2) { s_push_t = now; s_push_d = dist3d(me, s_push_at); s_push_hard = 1; s_rush_t = now; round_t = now; bot_log("[BOT] story: the sunken chamber: a run through it to %.1f %.1f %.1f (%.0f away)\n", s_push_at.x, s_push_at.y, s_push_at.z, s_push_d); }
     } else if (!(cliffs_out() && s_sv_hi >= 15 && yard_brutes() <= 1) && run_hold(me, now, NULL)) { round_t = now;
     } else if (s_sv_hi >= 0 && s_tunnel_t && now - s_tunnel_t < 4000 && !(s_life_t > s_tunnel_t)) {
         s_tunnel_t = 0; round_t = now;
         if (save_find(me, &s_push_at)) { s_push_t = now; s_push_d = dist3d(me, s_push_at); }
     } else if (s_sv_hi >= 0 && !s_arm_first && now - s_siege_t > 5000 && s_my_sh > 0.95f && s_my_body > 0.8f && now - s_visible_t < 10000 && (now - s_st_riding > 3000 || s_ng_tank != 1 || flood_drive()) &&
-               now - round_t > (solo_lessons(me) >= 8 && now - none_t > 15000 && !foes_end() ? 2500u : foes_end() ? (s_sv_hi == 2 && strstr(s_mem_map, "07a_highcharity") ? 420000u : 150000u) : flood_drive() ? (none_t && now - none_t < 15000 ? 15000u : 6000u) : solo_lessons(me) >= 3 ? 25000u : 60000u)) {
+               now - round_t > (solo_lessons(me) >= 8 && now - none_t > 15000 && !foes_end() ? 2500u : foes_end() ? (s_sv_hi == 2 && strstr(s_mem_map, "07a_highcharity") ? 420000u : 150000u) : flood_drive() ? (none_t && now - none_t < 15000 ? 15000u : 6000u) : solo_lessons(me) >= 3 || open_level() ? 25000u : 60000u)) {
         round_t = now - (solo_lessons(me) >= 3 ? 10000u : 40000u);      /* none in reach: look again in a while */
         if (save_find(me, &s_push_at)) { s_push_t = now; s_push_d = dist3d(me, s_push_at); } else none_t = now;
     } else if (cliffs_out() && s_sv_hi >= 15 && now - s_st_riding > 1000 && now - none_t > 3000 && me.x < 224.0f && yard_brutes() <= 1) {      /* the last yard is won: nothing but its way out, on foot */
         s_walk_out = 1;
         if (save_find(me, &s_push_at)) { s_push_t = now; s_push_d = dist3d(me, s_push_at); s_push_hard = 1; bot_log("[BOT] story: the yard is won: walking out (%.0f away)\n", s_push_d); } else none_t = now;
-    } else if ((flood_drive() || cliffs_out()) && s_sv_hi >= 0 && now - s_st_riding < 500 && now - none_t > (cliffs_out() ? 4000u : 15000u)) {      /* mounted on the long drive: straight for the next save place, whoever is about */
+    } else if ((flood_drive() || cliffs_out() || drive_on()) && s_sv_hi >= 0 && now - s_st_riding < 500 && now - none_t > (cliffs_out() ? 4000u : 15000u)) {      /* mounted on the long drive: straight for the next save place, whoever is about */
         if (save_find(me, &s_push_at)) { s_push_t = now; s_push_d = dist3d(me, s_push_at); if (cliffs_out()) s_push_hard = 1; bot_log("[BOT] story: mounted: straight for the next save place (%.0f away)\n", s_push_d); } else none_t = now;
     } else if (s_solo && s_sv_hi >= 0 && !s_arm_first && now - s_siege_t > 5000 && now - s_visible_t > 12000 && s_my_sh > 0.9f && (now - s_st_riding > 3000 || s_ng_tank != 1 || flood_drive())) {
         static DWORD quiet_t; static int quiet_hi = -1;      /* nobody about: on to the next save place, not round all the empty places first */
@@ -641,7 +793,9 @@ static int story_siege(V3 me, DWORD now, V3 *g)
         if (!teams_enemy((int16_t)MEM16(s_mine_obj + 0x138), (int16_t)MEM16(obj + 0x138))) continue;
         k = enemy_kind(obj);
         if ((k != EK_WRAITH && k != EK_GHOST) || strstr(tag_name(MEM32(obj)), "turrets")) continue;
-        at = v3_at(obj + 0x30); n++;
+        at = v3_at(obj + 0x30);
+        if (dist3d(at, s_siege[q].kit) > 75.0f) continue;      /* one left behind in the park does not count for the script */
+        n++;
         if (dist3d(at, me) < bd) { bd = dist3d(at, me); best = MEM32(e + 0x18); bat = at; }
     }
     if (best != NONE_IDX) s_siege_t = now;
@@ -651,10 +805,10 @@ static int story_siege(V3 me, DWORD now, V3 *g)
         if (strstr(tag_name(MEM32(w)), s_siege[q].key)) { armed = 1; if (weapon_rounds(w) > 0) have = 1; }
     }
     if (kit_on && s_life_t > set_t) kit_on = 0;
-    if (!have && MEM32(s_mine_obj + 0x14) == NONE_IDX && (!no_t || s_life_t > no_t || now - no_t > 180000) && (a = ng_near(s_siege[q].kit, 2.0f, 1.5f)) >= 0) {
+    if (!have && (MEM32(s_mine_obj + 0x14) == NONE_IDX || !s_ng_tank) /* a Ghost cannot beat a Wraith: it takes him to the rockets */ && (!no_t || s_life_t > no_t || now - no_t > 180000) && (a = ng_near(s_siege[q].kit, 2.0f, 1.5f)) >= 0) {
         if (!kit_on || now - set_t > 120000) { if (kit_on) { kit_on = 0; no_t = now; return 0; } kit_on = 1; set_t = now; at_t = 0; bot_log("[BOT] story: the %s at %.0f %.0f first (%.0f away): %d vehicles to destroy\n", s_siege[q].key, s_siege[q].kit.x, s_siege[q].kit.y, dist3d(me, s_siege[q].kit), n); }
         if (dist3d(me, ng_v(a)) < 1.3f) { if (!at_t) at_t = now; if (now - at_t > 5000) { kit_on = 0; no_t = now; bot_log("[BOT] story: no %s there\n", s_siege[q].key); return 0; } }
-        s_kit_t = now;
+        s_kit_t = now; s_kit_at = ng_v(a);
         *g = ng_v(a);
         return 1;
     }
@@ -769,7 +923,7 @@ static V3 on_frame(const Frame *fr, float x, float y, float z)
  * leap down onto it, in by the stairwell (that is what brings out the last of its crew), and after every one of them */
 static int story_scarab(V3 me, DWORD now, V3 *g)
 {
-    static DWORD said, here_t, look_t, was_t, gun_t, gun_last; static V3 was_at; static int gen = -1, linked, been_in; static V3 to; static int have;
+    static DWORD said, here_t, look_t, was_t, gun_t, gun_last, on_t, clear_t; static V3 was_at; static int gen = -1, linked, been_in; static V3 to; static int have;
     Frame fr;
     int a;
     if (st_group_of("e23_") < 0 || s_st_g < st_group_of("e23_") || me.x < 414.0f || !scarab_frame(now, &fr)) return 0;
@@ -797,7 +951,8 @@ static int story_scarab(V3 me, DWORD now, V3 *g)
             *g = v3(431.0f, 12.2f, -5.6f); s_kit_t = now;
             return 1;
         }
-        if (dist3d(me, ng_v(a)) > 6.0f) { s_kit_t = now; here_t = now; }
+        if (dist3d(me, ng_v(a)) > 6.0f) { s_kit_t = now; here_t = now; } else if (!s_vt_t) { s_deck_t = now; on_t = 0; }
+        if (s_vt_t && me.y < 7.0f) { s_deck_t = 0; s_aboard_t = now; }      /* in the air: the shotgun out before he lands (he swapped guns in a two-second duel, 09:43) */
         if (dist3d(me, was_at) > 2.5f || now - was_t > 3000) here_t = now;      /* back from a checkpoint */
         int left = foes_at(fr.p, 16.0f, me, NULL), gun = 0;
         if (rest && left <= 2 && dist3d(me, ng_v(a)) < 8.0f && !((s_cur_wk >= 0 && !strcmp(s_wk[s_cur_wk].key, "shotgun")) || (s_oth_wk >= 0 && !strcmp(s_wk[s_oth_wk].key, "shotgun")))) {
@@ -805,10 +960,15 @@ static int story_scarab(V3 me, DWORD now, V3 *g)
             gun_last = now;
             if (now - gun_t < 14000) { s_aboard_t = now; gun = 1; }      /* the shotgun by the crates first: it is narrow in there */
         }
-        if (gun || !rest || !linked || g_h2_ng_on_want != 3 || s_vl_a < 0 || s_my_sh < 0.95f || (now - here_t < 60000 && left > 2)) {
+        if (gun || !rest || !linked || g_h2_ng_on_want != 3 || s_vl_a < 0 || s_my_sh < 0.95f || (now - here_t < 240000 && left > 2 && now - s_visible_t < 30000)) {
             if (me.z > -6.3f && me.y < 13.0f) s_rim_t = now;
             if (now - said > 20000) { said = now; bot_log("[BOT] story: along the walkway to where the Scarab stops (%.0f away)\n", dist3d(me, ng_v(a))); }
             *g = ng_v(a);
+            if (left && now - s_visible_t > 4000 && dist3d(me, ng_v(a)) < 8.0f && !gun) {      /* the last of them out of sight below: along the edge, a look from each end (40 s stood still, then down onto three, 2026-12-28) */
+                static const float px[4] = { 484.9f, 481.2f, 483.2f, 480.8f }, py[4] = { 7.2f, 7.4f, 7.0f, 8.6f };
+                int q = (now / 5000) & 3, w = ng_near(v3(px[q], py[q], -5.6f), 1.2f, 0.6f);
+                if (w >= 0) *g = ng_v(w);
+            }
             was_at = me; was_t = now;
             return 1;
         }
@@ -818,7 +978,7 @@ static int story_scarab(V3 me, DWORD now, V3 *g)
         *g = v3(s_vt_from.x, s_vt_from.y + 1.6f, s_vt_from.z);
         return 1;
     }
-    if (on) s_aboard_t = now;
+    if (on) { s_deck_t = 0; if (!on_t) { on_t = now; clear_t = 0; been_in = 0; } s_aboard_t = now; }
     if (on && lo.x > -4.91f && lo.x < -2.93f && fabsf(lo.y) < 1.7f && lo.z > 1.1f && lo.z < 3.1f) { if (!been_in) bot_log("[BOT] story: in the Scarab's stairwell\n"); been_in = 1; }
     if (now - look_t > 1000 || !have) {      /* where to: the stairwell first, then the nearest of the crew */
         int n;
@@ -826,6 +986,10 @@ static int story_scarab(V3 me, DWORD now, V3 *g)
         look_t = now;
         n = foes_at(fr.p, 16.0f, me, &at);
         to = on_frame(&fr, -3.9f, 0, 1.6f); have = 1;
+        if (!been_in && now - on_t < 45000) {      /* the deck first, then his shields: going down brings out the last of them (09:08: down at a quarter of his shields, one still up here) */
+            if (n) { to = at; clear_t = 0; }
+            else { if (!clear_t) { clear_t = now; bot_log("[BOT] story: the Scarab's deck is clear, shields %.2f\n", s_my_sh); } if (s_my_sh < 0.95f && now - clear_t < 12000) to = me; }
+        }
         if (been_in) to = n ? at : on_frame(&fr, ((now / 12000) & 1) ? 3.5f : -3.9f, 0, 1.6f);
         if (now - said > 10000) { said = now; bot_log("[BOT] story: on the Scarab: at %.1f %.1f %.1f of it, to %.1f %.1f %.1f, %d of the crew left\n", lo.x, lo.y, lo.z, to.x, to.y, to.z, n); }
     }
@@ -894,7 +1058,15 @@ static int lift_step(V3 me, int foe, DWORD now, V3 *to)
         if (at_start && d >= s_lifts[k].r - 1.5f && dist2d(me, s_lifts[k].from) < 3.2f) {
             if (foe) return 0;      /* what is in the way first */
             if (now - said > 15000) { said = now; bot_log("[BOT] lift: onto it at %.1f %.1f %.1f\n", c.x, c.y, c.z); }
-            *to = v3(c.x, c.y, me.z); return 1;
+            *to = v3(c.x, c.y, me.z);
+            {   /* beside the line through the doorway: onto it first, or he presses against the frame (the silo, 2026-12-28: over 90 s) */
+                V3 f = s_lifts[k].from; float ax = c.x - f.x, ay = c.y - f.y, l = sqrtf(ax * ax + ay * ay), t, off;
+                if (l > 0.1f) {
+                    ax /= l; ay /= l; t = (me.x - f.x) * ax + (me.y - f.y) * ay; off = fabsf((me.x - f.x) * ay - (me.y - f.y) * ax);
+                    if (off > 0.7f && t < 1.0f) *to = v3(f.x + ax * t, f.y + ay * t, me.z);
+                }
+            }
+            return 1;
         }
         if (d > s_lifts[k].r || me.z > (top > end ? top : end) + 1.5f || me.z < (top < end ? top : end) - 1.0f) continue;
         if (fabsf(me.z - z0) > 0.1f) { z0 = me.z; z_t = now; }
@@ -910,10 +1082,12 @@ static int lift_step(V3 me, int foe, DWORD now, V3 *to)
 }
 /* Oracle's cable room: three cables, 120 degrees apart and 15 out from the middle, to cut with the sword; the room (a machine, so
  * no floor map) turns after each. The cables are machines of their own: open means cut. 1: walk to *to, 2: at it, cut */
+static int s_has_sword;
 static DWORD s_cut_t, s_cut_shoot; static V3 s_cut_at;      /* s_cut_shoot: with the gun, from a few steps back: the end of a cut cable knocked it across the room into the pit */
 static int cable_step(V3 me, int foe, int busy, DWORD now, V3 *to)      /* foe: one close; busy: several about or one shooting from farther */
 {
     static DWORD look_t, said, turn_t, here_t, last_t; static uint32_t c[3]; static int n, was = -1, had;
+    static V3 mv_at[3]; static int mv_have[3], mv_dirty; static DWORD mv_look, mv_t, fin_t; int mv_done = 0;
     int i, k = -1, left = 0;
     float bd = 1e9f, r = sqrtf(me.x * me.x + me.y * me.y);
     V3 at = v3(0, 0, 0);
@@ -934,11 +1108,28 @@ static int cable_step(V3 me, int foe, int busy, DWORD now, V3 *to)      /* foe: 
         m = o + MEM16(o + 0x116);
         fr.f = v3_at(m + 4); fr.l = v3_at(m + 16); fr.u = v3_at(m + 28); fr.p = v3_at(m + 40);
         q = on_frame(&fr, 0.0f, -14.95f, -20.5f); left++;
+        if (now - mv_look >= 250) {      /* does the room turn? */
+            if (mv_have[i] && dist3d(q, mv_at[i]) > 0.02f) { mv_t = now; mv_dirty = 1; }
+            mv_at[i] = q; mv_have[i] = 1; mv_done = 1;
+        }
         d = dist2d(q, me) - (i == was ? 3.0f : 0.0f);
         if (d < bd) { bd = d; k = i; at = q; }
     }
+    if (mv_done) mv_look = now;
+    /* the game saves while the room still turns after a cut: back from a death it turns on, and the floor scanned at once was the one of before
+     * (2026-12-28: 20 falls at full health where the map had floor). While it turns: stay; at rest: the floor again */
+    if (left && mv_dirty) {
+        if (now - mv_t > 1000) { mv_dirty = 0; turn_t = 0; g_h2_ng_bsp = -2; bot_log("[BOT] cables: the room is at rest, me %.1f %.1f %.1f: its floor again\n", me.x, me.y, me.z); }
+        *to = me; had = left; s_cross_t = now; return 3;      /* s_cross_t: no pushes by the floor map */
+    }
     if (now - said > 5000) { said = now; bot_log("[BOT] cables: %d of %d left, me %.1f %.1f %.1f, next at %.1f %.1f %.1f\n", left, n, me.x, me.y, me.z, at.x, at.y, at.z); }
     if (left < had) turn_t = here_t = now;
+    if (n == 3 && !left && had) { fin_t = now; turn_t = 0; }
+    if (n == 3 && !left && fin_t) {      /* the last one cut: the room swings back in 2 s, 14 s after the cut it drops: by then he should be at the lift, by a floor map of the room as it is */
+        if (now - fin_t < 2800) { *to = me; had = 0; s_cross_t = now; return 3; }
+        fin_t = 0; turn_t = 0; g_h2_ng_bsp = -2;
+        bot_log("[BOT] cables: the last one is cut, me %.1f %.1f %.1f: the floor again, then to the lift\n", me.x, me.y, me.z);
+    }
     if (now - last_t > 1500) here_t = now;
     last_t = now;
     had = left;
@@ -961,6 +1152,7 @@ static int cable_step(V3 me, int foe, int busy, DWORD now, V3 *to)      /* foe: 
         if (now - down_said > 5000) { down_said = now; bot_log("[BOT] cables: all cut: to the lift's panel at %.1f %.1f %.1f, me %.1f %.1f %.1f\n", sw.x, sw.y, sw.z, me.x, me.y, me.z); }
         { float l = sqrtf(sw.x * sw.x + sw.y * sw.y), f = l > 0.95f ? (l - 0.8f) / l : 0.0f; st = v3(sw.x * f, sw.y * f, sw.z - 0.5f); }      /* its reach is about 0.9 */
         g = ng_on() ? ng_near(st, 1.5f, 1.5f) : -1;
+        if (n == 3 && !ng_on() && dist2d(me, st) > 3.0f) { *to = me; s_cross_t = now; return 3; }      /* the scan runs */
         s_press_at = sw;
         if (dist2d(me, st) < 0.3f) { *to = me; s_press_t = s_press_any = now; return 3; }
         if (dist2d(me, st) < 0.8f) s_press_t = s_press_any = now;
@@ -985,8 +1177,8 @@ static int cable_step(V3 me, int foe, int busy, DWORD now, V3 *to)      /* foe: 
     }
     {
         float l = sqrtf(at.x * at.x + at.y * at.y);
-        static DWORD shot0, shot_last; static int tried = -1;
-        int gun = tried != k + 10 * left, g = ng_near(v3(at.x / l * (l - (gun ? 4.6f : 1.5f)), at.y / l * (l - (gun ? 4.6f : 1.5f)), at.z - (gun ? 1.8f : 1.2f)), 2.5f, 3.5f);
+        static DWORD shot0, shot_last; static int tried = -1;      /* with a sword on him: no shots, they do nothing, and each Flood that came between began the 9 s in the open anew (2026-12-28) */
+        int gun = tried != k + 10 * left && !s_has_sword, g = ng_near(v3(at.x / l * (l - (gun ? 4.6f : 1.5f)), at.y / l * (l - (gun ? 4.6f : 1.5f)), at.z - (gun ? 1.8f : 1.2f)), 2.5f, 3.5f);
         V3 wp;
         if (gun && g >= 0 && (dist2d(me, ng_v(g)) < 0.8f || (now - shot_last < 1000 && dist2d(me, at) < 7.5f))) {
             if (now - shot_last > 5000) { shot0 = now; bot_log("[BOT] cables: shooting it from %.1f away\n", dist3d(me, at)); }
@@ -1078,6 +1270,32 @@ static int tank_near(V3 p, float r, V3 *at)
     }
     return 0;
 }
+/* Delta Halo's bunker before the bridge: its defenders come one after another as long as nobody stands inside, so 4 s without an enemy in view (what
+ * the panel waited for) never come; a stolen Ghost at its very door drove up and down for 40 s (2026-12-28). With a Ghost, or from the foot of the
+ * slope with full shields: straight for the door, in, press */
+static DWORD s_bunk_t, s_bunk_run;
+/* the opening in the west wall: a mounted gun beside the north door (-194.1,-260.8) shoots the length of the way to that one (3 deaths, 5 short of it) */
+static const V3 s_bunk_door = { -194.5f, -263.7f, 28.9f }, s_bunk_rim = { -216.0f, -262.0f, 34.3f };
+static DWORD s_look_done = 1;      /* the life in which he is through up there */
+static void bunker_run(V3 me, DWORD now)
+{
+    float b; int a;
+    if (!strstr(s_mem_map, "05a_deltaapproach") || g_h2_ng_bsp != 0 || me.x < -226.0f || me.x > -180.0f || me.y < -287.0f || me.y > -228.0f) return;
+    if ((b = bridge_in(v3(-165.6f, -266.3f, 23.0f))) < 0.9f) { if (s_bunk_run) { s_bunk_run = 0; s_push_t = 0; s_push_hard = 0; s_dash = 0; } return; }
+    if (me.z > 28.0f && me.z < 30.2f && ((me.x > -193.2f && me.x < -186.3f && me.y > -268.8f && me.y < -262.4f) || (now - s_st_riding > 700 && dist2d(me, s_bunk_door) < 1.7f))) {
+        if (now - s_bunk_t > 5000) bot_log("[BOT] story: at the bunker: in to the panel, whoever is about\n");
+        s_bunk_t = now;
+        if (s_bunk_run) { s_bunk_run = 0; s_push_t = 0; s_push_hard = 0; s_dash = 0; }
+        return;
+    }
+    if (s_bunk_run && !s_push_t) s_bunk_run = 0;
+    if (s_push_t || now - s_life_t < 3000 || s_my_sh < 0.95f) return;
+    if (now - s_st_riding > 1500 && !(me.z < 33.5f && solo_lessons(me) >= 1) && s_look_done != s_life_t) return;
+    /* on foot and still north of it: along the rim first, out of the guns' way */
+    if ((a = ng_near(now - s_st_riding > 1500 && me.x < -205.0f && me.y > -256.0f ? s_bunk_rim : s_bunk_door, 1.5f, 1.2f)) < 0) return;
+    s_push_at = ng_v(a); s_push_t = s_bunk_run = s_rush_t = now; s_push_hard = 1; s_push_d = dist3d(me, s_push_at);
+    bot_log("[BOT] story: a run for %s (%.0f away)%s\n", s_push_at.x < -205.0f ? "the rim west of the bunker" : "the bunker's west door", s_push_d, now - s_st_riding < 1500 ? ", riding" : "");
+}
 static int story_step(V3 me, DWORD now, V3 *g)
 {
     if (s_fly_k >= 0 && dist2d(me, s_flights[s_fly_k].foot) < 24.0f && fabsf(me.z - s_flights[s_fly_k].foot.z) < 4.0f) {      /* landed: on foot to where the script waits */
@@ -1161,9 +1379,14 @@ static int story_step(V3 me, DWORD now, V3 *g)
             }      /* pressed: let it come out; again after a while */
         }
         if (s_steps[i].kind == 1 && s_steps[i].part == 0 && strstr(s_mem_map, "04b_floodlab") && cables_left(now) == 0) continue;
+        if (s_steps[i].kind == 1 && s_steps[i].part == 1 && g_h2_ng_bsp == 1 && strstr(s_mem_map, "04b_floodlab")) {      /* back in the control room: the places of the first visit are over (2026-12-28: he went round them, away from the heretics before the lift) */
+            int z, left_out = 0;
+            for (z = 0; z < s_st_n; z++) if (!s_st[z].done && !strncmp(s_st[z].nm, "control_", 8) && strncmp(s_st[z].nm, "control_return", 14)) { s_st[z].done = 1; left_out++; }
+            if (left_out) bot_log("[BOT] story: back in the control room: %d places of the first visit left out\n", left_out);
+        }
         if (s_steps[i].kind == 0 && s_steps[i].dev.z == 1.0f && dist2d(me, st) > s_steps[i].dev.x) continue;
         if (s_steps[i].kind == 2 && door_open(s_steps[i].dev) > 0.02f) { done[i] = now; press0 = 0; bot_log("[BOT] story: the panel's door is open\n"); continue; }
-        if (now - s_visible_t < (s_steps[i].kind >= 2 ? 4000u : s_steps[i].kind == 1 ? 5000u : 0u)) continue;
+        if (!(s_steps[i].kind == 3 && now - s_bunk_t < 5000) && now - s_visible_t < (s_steps[i].kind >= 2 ? 4000u : s_steps[i].kind == 1 ? (dist2d(me, st) < 5.0f && fabsf(me.z - st.z) < 1.0f ? 600u : 5000u) : 0u)) continue;      /* beside the lift already (the script put him there after a scene): not off again for those 5 s (2026-12-28: down the pit, 6 minutes) */
         if (s_steps[i].kind == 3 && me.z > st.z + 1.3f && dist2d(me, st) < 9.0f) {      /* it hopped up on the roof over the panel: off its west side */
             static DWORD rsaid;
             if (now - rsaid > 5000) { rsaid = now; bot_log("[BOT] story: on the roof over the panel: down on the west side\n"); }
@@ -1191,11 +1414,29 @@ static int story_step(V3 me, DWORD now, V3 *g)
                 s_sw_walk = *g; s_sw_walk_t = now;
                 return 1;
             }
+            if (!in && lvl && now - s_bunk_t < 5000 && me.x < -193.0f && me.x > -197.5f && fabsf(me.y + 263.7f) < 2.0f) {      /* the west opening: line up, then in */
+                s_sw_walk = *g = fabsf(me.y + 263.7f) > 0.35f && me.x < -194.2f ? v3(-194.7f, -263.7f, me.z) : v3(-192.9f, -263.7f, me.z); s_sw_walk_t = now; return 1;
+            }
             if (!in) {
                 if (lvl && fabsf(me.x - door.x) < 0.3f && me.y < -259.2f && me.y > -262.6f) { s_sw_walk = *g = v3(door.x, me.y - 1.0f, me.z); s_sw_walk_t = now; return 1; }
                 if (lvl && dist2d(me, door) < 2.0f && me.y > -260.4f) { s_sw_walk = *g = v3(door.x, door.y, me.z); s_sw_walk_t = now; return 1; }      /* line up with the opening first */
                 if ((n = ng_near(door, 1.5f, 1.0f)) >= 0) { *g = ng_v(n); return 1; }
             }
+        }
+        if (s_steps[i].kind == 1 && strstr(s_mem_map, "05b_")) {      /* is it up? Its shaft stood open and he walked into it (2026-12-29); the script sends it when the tower is cleared */
+            static DWORD lt, ls; static int up;
+            if (now - lt > 300) {
+                uint32_t sz, hw, da, e, o, q; const char *n; float z = -999.0f;
+                lt = now; up = 0;
+                if (pool(0x4ECBD0, &sz, &hw, &da)) for (q = 0; q < hw; q++) {
+                    V3 p; e = da + q * sz;
+                    if (!MEM16(e) || MEM8(e + 3) != 7 || !(o = MEM32(e + 8)) || !(n = tag_name(MEM32(o))) || !strstr(n, "elev_underwater") || !MEM16(o + 0x116)) continue;
+                    p = v3_at(o + MEM16(o + 0x116) + 40);
+                    if (dist2d(p, st) < 2.5f) { z = p.z; if (fabsf(p.z - st.z + 0.8f) < 2.0f) up = 1; }
+                }
+                if (now - ls > 15000) { ls = now; bot_log("[BOT] story: the lift is %s (at %.1f)\n", up ? "here" : "not here yet", z); }
+            }
+            if (!up) continue;
         }
         a = ng_near(s_steps[i].via, 2.5f, 1.5f);
         if (now - said > 15000) { said = now; bot_log("[BOT] story: to %s at %.1f %.1f %.1f (%.0f away)\n", s_steps[i].kind == 0 ? "the airlock" : s_steps[i].kind == 1 ? "the lift" : "the panel", st.x, st.y, st.z, dist3d(me, st)); }
@@ -1243,21 +1484,27 @@ static void ally_tank_look(DWORD now)
 }
 /* Delta Halo from the bridge to the temple: the road wide enough for the tank all along (a place on a ledge drew it into a
  * side pocket that only goes on by foot, and the temple's guns killed him on foot 9 times) */
+static DWORD s_tank_go;      /* the tank drives its road whoever is about */
 static int tank_road(V3 me, int fighting, DWORD now, V3 *g)
 {
     static const V3 road[] = { { -156, -295.5f, 25 }, { -165, -296.5f, 25.1f }, { -170, -301, 25.1f }, { -175, -301.5f, 25.1f }, { -180, -305.5f, 25.2f }, { -184, -310.5f, 24.4f }, { -185, -316, 24.9f },
         { -185, -325.5f, 27.1f }, { -180.5f, -329.5f, 27.4f }, { -175.5f, -330.5f, 28.2f }, { -170.5f, -330.5f, 29.4f }, { -168, -325.5f, 29.4f }, { -165, -321, 29.4f }, { -155, -320.5f, 29.4f },
-        { -150.5f, -316, 29 }, { -150.5f, -311, 28.9f }, { -146, -307, 28.4f }, { -141.5f, -307, 27.4f }, { -140, -312, 25.8f }, { -140, -317, 25.6f } };
+        { -150.5f, -316, 29 }, { -150.5f, -311, 28.9f }, { -146, -307, 28.4f }, { -141.5f, -307, 27.4f }, { -140, -312, 25.8f }, { -139, -317, 25.6f }, { -131, -321, 24.9f }, { -122, -321.5f, 24.9f } };
     static int at = -1, n_try, done; static DWORD ride_t, near_t, off_until, said, hold_t;
     int i, n = (int)(sizeof road / sizeof *road), a; V3 v;
     if (!strstr(s_mem_map, "05a_deltaapproach") || g_h2_ng_bsp != 0 || me.y > -290.0f || me.x > -120.0f) return 0;
     if (s_ng_tank == 1 && now - s_st_riding < 500) {
         if (now - ride_t > 1500) { for (at = 0, i = 1; i < n; i++) if (dist2d(me, road[i]) + fabsf(me.z - road[i].z) < dist2d(me, road[at]) + fabsf(me.z - road[at].z)) at = i; if (me.y > -304.0f && at > 3) at = me.x > -165.0f ? 0 : 2; /* from the bridge's side: the end of the road is near, behind a wall */ bot_log("[BOT] story: the tank's road from its place %d of %d\n", at + 1, n); }
         ride_t = now; near_t = 0;
-        while (at < n && dist2d(me, road[at]) < 4.0f) at++;
+        while (at < n && dist2d(me, road[at]) < (at >= 14 ? 3.0f : 4.0f) && fabsf(me.z - road[at].z) < 2.0f) at++;
+        {   /* the ledge over the court: its Ghosts never end while he stays up there. The cannon for 35 s, then down the ramp and across to the temple (2026-12-28: over the edge on to its roof, three times of three) */
+            static DWORD up_t;
+            if (at < 13) up_t = 0; else if (!up_t || up_t < s_life_t) up_t = now;
+            if (up_t && now - up_t > 35000) { if (now - s_tank_go > 5000) bot_log("[BOT] story: the tank: down the ramp and across the court\n"); s_tank_go = now; }
+        }
         if (at >= n) {      /* in the temple's court: the cannon until nobody comes any more (its Ghosts: 28 of them), then on by foot */
             if (!hold_t) { hold_t = now; bot_log("[BOT] story: the tank is in the court: clearing it from here\n"); }
-            if ((now - hold_t > 20000 && now - s_visible_t > 12000) || now - hold_t > 420000) {
+            if (now - hold_t > 1500) {
                 if (now > s_exit_until + 1500) { s_exit_until = now + 900; done = 1; bot_log("[BOT] story: the court is quiet after %d s: out of the tank\n", (int)((now - hold_t) / 1000)); }
             }
             *g = road[n - 1];
@@ -1307,7 +1554,15 @@ static int temple_run(V3 me, DWORD now, V3 *g)
         { -101, -331, 23.2f }, { -98, -328.5f, 23.1f }, { -95.5f, -323.5f, 21 }, { -92, -317, 18.6f }, { -84, -314, 18.6f }, { -78, -317, 19.6f }, { -70, -320, 19.6f } };
     static DWORD ride_t; static int at;
     int i, a, n = (int)(sizeof road / sizeof *road);
+    static DWORD through = 1;
     if (now - ride_t > 1000) s_tight_ride = 0;
+    if (strstr(s_mem_map, "05a_deltaapproach") && g_h2_ng_bsp == 0 && dist2d(me, road[n - 1]) < 5.0f && fabsf(me.z - road[n - 1].z) < 3.0f && through != s_life_t) {      /* at the tunnel's far end: what lies behind is over (2026-12-28: a squad's place 22 back turned him round, in among them) */
+        int left_out = 0;
+        through = s_life_t;
+        for (i = 0; i < s_st_n; i++) if (!s_st[i].done && s_st[i].at.x < road[n - 1].x + 3.0f && (!strncmp(s_st[i].nm, "tunnel", 6) || !strncmp(s_st[i].nm, "temple_ent", 10) || !strncmp(s_st[i].nm, "winding", 7) || !strncmp(s_st[i].nm, "w_path", 6))) { s_st[i].done = 1; left_out++; }
+        bot_log("[BOT] story: through the tunnel: %d places behind left out\n", left_out);
+    }
+    if (through == s_life_t && me.x > -100.0f) return 0;
     if (s_st_g >= 9 && me.x > -96.0f) return 0;      /* through the tunnel already */
     if (!strstr(s_mem_map, "05a_deltaapproach") || g_h2_ng_bsp != 0 || me.x < -157.0f || me.x > -72.0f || me.y > -300.0f || me.y < -345.0f || me.z > 30.0f || dist2d(me, road[n - 1]) < 4.0f) return 0;
     if (now - s_st_riding < 500 && s_ng_tank != 1) {
@@ -1332,17 +1587,19 @@ static int temple_run(V3 me, DWORD now, V3 *g)
 static const struct { const char *map; int part; V3 a, b; } s_look[] = {
     { "05a_deltaapproach", 0, { -214.5f, -236.5f, 36.0f }, { -212.0f, -238.5f, 35.0f } },      /* the bunker before the bridge */
 };
-static int overlook(V3 me, int rifle, int seen, DWORD now, V3 *to)
+static int overlook(V3 me, int rifle, int seen, int known, int left, DWORD now, V3 *to)
 {
     static DWORD life = 1, t0, seen_t; static int was = -1, over;
     int i;
     if (life != s_life_t) { life = s_life_t; t0 = 0; over = 0; }
+    if (over) s_look_done = s_life_t;
     if (over || !rifle) return 0;
     for (i = 0; i < (int)(sizeof s_look / sizeof *s_look); i++) if (strstr(s_mem_map, s_look[i].map) && g_h2_ng_bsp == s_look[i].part && (dist3d(me, s_look[i].a) < 3.5f || dist3d(me, s_look[i].b) < 3.5f)) break;
     if (i == (int)(sizeof s_look / sizeof *s_look)) return 0;
     if (!t0 || was != i) { t0 = seen_t = now; was = i; bot_log("[BOT] overlook: shooting from up here first, at %.1f %.1f %.1f\n", me.x, me.y, me.z); }
     if (seen) seen_t = now;
-    if (now - seen_t > 7000 || now - t0 > 100000) { over = 1; bot_log("[BOT] overlook: %s after %d s: on\n", now - seen_t > 7000 ? "nobody left in view" : "time is up", (int)((now - t0) / 1000)); return 0; }
+    if (left <= 18) { over = 1; bot_log("[BOT] overlook: %d rounds left: those are for down there\n", left); return 0; }      /* Delta Halo 2026-12-28: the game saved him with two empty rifles */
+    if (now - seen_t > (known ? 14000u : 7000u) || now - t0 > 100000) { over = 1; bot_log("[BOT] overlook: %s after %d s: on\n", now - t0 <= 100000 ? "nobody left in view" : "time is up", (int)((now - t0) / 1000)); return 0; }
     *to = (now / 6000) & 1 ? s_look[i].a : s_look[i].b;
     return 1;
 }
@@ -1420,7 +1677,7 @@ static int call_step(V3 me, int fighting, DWORD now, V3 *g)
         if ((i == 0 && s_sv_hi >= 1) || (i == 1 && s_sv_hi >= 2)) continue;      /* past the council chamber */
         { V3 dr = s_calls[i].door, sp = s_calls[i].spot; if ((me.x - dr.x) * (sp.x - dr.x) + (me.y - dr.y) * (sp.y - dr.y) < 0) { there_t[i] = 0; been[i] = 1; continue; } }      /* he is through it already */
         if (been[i] && s_sv_hi < 1) been[i] = 0;
-        if (now < off[i] || (v = door_open(s_calls[i].door)) < 0 || v > 0.5f) { there_t[i] = 0; continue; }
+        if (been[i] || now < off[i] || (v = door_open(s_calls[i].door)) < 0 || v > 0.5f) { there_t[i] = 0; continue; }
         if ((a = ng_near(s_calls[i].spot, 1.5f, 1.2f)) < 0 || !s_st_reach || s_st_reach[a] != 1) continue;
         if (now - said > 10000) { said = now; bot_log("[BOT] story: the door at %.1f %.1f is shut (%.2f): to where it is opened from, %.1f %.1f\n", s_calls[i].door.x, s_calls[i].door.y, v, s_calls[i].spot.x, s_calls[i].spot.y); }
         *g = ng_v(a);
@@ -1447,7 +1704,7 @@ static int drop_step(V3 me, int fighting, DWORD now, V3 *g)
         if (d < 2.6f && me.z < s_drops[i].z - (s_drops[i].near_opens ? 2.6f : 1.2f) && me.z > s_drops[i].z - 8.0f) {      /* on the way down: the middle of it */
             s_sw_walk = *g = v3(c.x, c.y, me.z); s_sw_walk_t = s_sw_drop_t = s_cross_t = now; return 1;
         }
-        if (fighting || now - s_visible_t < 2500 || now < off || s_sv_hi < s_drops[i].sv || fabsf(me.z - s_drops[i].z) > 1.8f || d > (s_drops[i].near_opens ? 14.0f : 34.0f)) continue;
+        if (((fighting || now - s_visible_t < 2500) && !(s_drops[i].near_opens && me.z < s_drops[i].z - 0.8f && d < 9.0f && door_open(c) > 0.5f)) || now < off || s_sv_hi < s_drops[i].sv || fabsf(me.z - s_drops[i].z) > (s_drops[i].near_opens ? 2.7f : 1.8f) || d > (s_drops[i].near_opens ? 14.0f : 34.0f)) continue;
         v = door_open(c);
         if (now - said > 8000) { said = now; bot_log("[BOT] shaft: at %.1f %.1f, open %.2f, %.1f away\n", c.x, c.y, v, d); }
         l = d > 0.1f ? 2.6f / d : 0.0f;
@@ -1479,6 +1736,7 @@ static int jail_step(V3 me, int fighting, DWORD now, V3 *g)
     if (now - s_visible_t < 2500) go_t = now;      /* in a fight too: the story's groups here are behind red doors, that never open */
     if (!go_t) go_t = now;
     if (k < 2 && been_t[k] && now - been_t[k] < 240000 && !at_t) { k = (k + 1) & 3; best = 1e9f; go_t = now; }      /* that one is done */
+    if (k >= 2 && (!been_t[0] || !been_t[1])) { static int alt; k = been_t[0] ? 1 : been_t[1] ? 0 : (alt ^= 1); at_t = 0; best = 1e9f; go_t = now; }      /* the last ones only come once he has been in both cells: no waiting in the middle before */
     {      /* in a cell, bound for elsewhere: out by its door first */
         static const V3 in[2] = { { -189.3f, -136.0f, -85.8f }, { -168.8f, -138.7f, -88.8f } }, ot[2] = { { -187.4f, -136.3f, -85.8f }, { -171.0f, -138.1f, -88.8f } }; static int lv = -1; static DWORD lv_t; int c;
         if (lv >= 0 && now - lv_t < 3000 && k != lv && dist2d(me, in[lv]) < 3.5f && dist2d(me, ot[lv]) > 0.6f) { s_sw_walk = *g = ot[lv]; s_sw_walk_t = now; return 1; }      /* till he is well through it */
@@ -1492,16 +1750,19 @@ static int jail_step(V3 me, int fighting, DWORD now, V3 *g)
     }
     if (k < 2 && !(k ? me.x > -168.4f && me.z < -87.5f : me.x < -189.8f && me.z < -84.0f && me.z > -87.8f && me.y < -132.0f)) {      /* a cell: its door is a gap in the floor map; to the door, and on through once it is open */
         static const V3 out[2] = { { -187.6f, -136.3f, -85.8f }, { -170.8f, -138.2f, -88.8f } }, dr[2] = { { -189.3f, -136.0f, -85.8f }, { -168.8f, -138.7f, -88.8f } };
-        static DWORD door_t, said; float v = door_open(dr[k]);
+        static DWORD door_t, said, push_t; float v = door_open(dr[k]); V3 thr = v3(dr[k].x + (dr[k].x - out[k].x) * 0.7f, dr[k].y + (dr[k].y - out[k].y) * 0.7f, dr[k].z);
+        /* through the middle of the door first, then deep into the cell: straight for the cell he pressed against the frame (2026-12-29: 3 min); after 5 s of that a step back in front of it */
+        if (!push_t || now - push_t > 7000) push_t = now;
+#define JAIL_IN(k) ((k) ? me.x < -168.6f : me.x > -189.5f) ? (now - push_t > 5000 ? out[k] : thr) : st[k]
         if (fabsf(me.z - out[k].z) < 1.2f && dist2d(me, out[k]) < 1.3f && !at_t) {
             if (!door_t) door_t = now;
             if (now - said > 6000) { said = now; bot_log("[BOT] prison: at the door of cell %c, open %.2f\n", 'A' + k, v); }
-            if (v < 0 || v > 0.6f) { s_sw_walk = *g = st[k]; s_sw_walk_t = s_cross_t = now; return 1; }
+            if (v < 0 || v > 0.6f) { s_sw_walk = *g = JAIL_IN(k); s_sw_walk_t = s_cross_t = now; return 1; }
             if (now - door_t > 4000) { door_t = 0; k++; go_t = now; best = 1e9f; return 0; }
             *g = me; return 1;
         }
         if (now - door_t > 9000) door_t = 0;
-        if (fabsf(me.z - st[k].z) < 1.2f && dist2d(me, dr[k]) < 1.9f && !at_t && (v < 0 || v > 0.6f)) { s_sw_walk = *g = st[k]; s_sw_walk_t = s_cross_t = now; if (dist2d(me, st[k]) < 0.8f) at_t = now; return 1; }
+        if (fabsf(me.z - st[k].z) < 1.2f && dist2d(me, dr[k]) < 1.9f && !at_t && (v < 0 || v > 0.6f)) { s_sw_walk = *g = JAIL_IN(k); s_sw_walk_t = s_cross_t = now; if (dist2d(me, st[k]) < 0.8f) at_t = now; return 1; }
         if (!at_t && (a = ng_near(out[k], 1.5f, 1.2f)) >= 0 && s_st_reach && s_st_reach[a] == 1) {
             d = dist3d(me, out[k]);
             if (d < best - 0.5f) { best = d; go_t = now; }
@@ -1524,7 +1785,7 @@ static int jail_step(V3 me, int fighting, DWORD now, V3 *g)
     if (d < best - 0.5f) { best = d; go_t = now; }
     if (d < 1.4f || (k == 3 && at_t)) {
         if (!at_t) { at_t = now; bot_log("[BOT] prison: at stop %d of 4\n", k + 1); }
-        if (now - at_t > (k == 3 ? 10000u : 3500u)) { if (k < 2) { been_t[k] = now; bot_log("[BOT] prison: cell %c is done\n", 'A' + k); } if (k == 3 && now - top_t < 50000) k = 1; else if (k == 2 && now - top_t > 110000) top_t = now; k = (k + 1) & 3; at_t = 0; go_t = now; best = 1e9f; }
+        if (now - at_t > (k == 3 ? 10000u : 3500u)) { if (k < 2) { been_t[k] = now; bot_log("[BOT] prison: cell %c is done\n", 'A' + k); } if (k == 3 && been_t[0] && been_t[1] && now - been_t[0] < 180000 && now - been_t[1] < 180000) k = 1; else if (k == 3 && now - top_t < 50000) k = 0; else if (k == 2 && now - top_t > 110000) top_t = now; k = (k + 1) & 3; at_t = 0; go_t = now; best = 1e9f; }
         *g = me; return 1;
     }
     if (now - go_t > 25000) { bot_log("[BOT] prison: stop %d of 4: got no nearer than %.1f\n", k + 1, best); k = (k + 1) & 3; at_t = 0; go_t = now; best = 1e9f; return 0; }
@@ -1532,6 +1793,13 @@ static int jail_step(V3 me, int fighting, DWORD now, V3 *g)
 }
 /* Quarantine Zone's last part: the scene that puts him by the Key starts one step past the end of the floor */
 static DWORD s_ride_t; static V3 s_ride_at;
+static DWORD s_gon_t; static Frame s_gon_fr;      /* on a gondola under way: its frame */
+static int gon_has(V3 p)      /* does it lie in that car? */
+{
+    V3 d = v3(p.x - s_gon_fr.p.x, p.y - s_gon_fr.p.y, p.z - s_gon_fr.p.z);
+    float x = d.x * s_gon_fr.f.x + d.y * s_gon_fr.f.y + d.z * s_gon_fr.f.z, y = d.x * s_gon_fr.l.x + d.y * s_gon_fr.l.y + d.z * s_gon_fr.l.z, z = d.x * s_gon_fr.u.x + d.y * s_gon_fr.u.y + d.z * s_gon_fr.u.z;
+    return fabsf(x) < 9.0f && fabsf(y) < 4.6f && z > -4.0f && z < 2.5f;
+}
 /* Gravemind's gardens: a car carries him over each gap. Stand still in its middle until it is across; the rail under it leads nowhere */
 static int tram_step(V3 me, DWORD now, V3 *g)
 {
@@ -1613,8 +1881,58 @@ static int boss_run(V3 me, DWORD now, V3 *to)
         return bd > 9.0f && nd > 6.0f && r > 8.6f && r < 10.0f ? 2 : 1;
     }
 }
+static float door_up(V3 at)      /* as door_open(), for a door that slides up: open, it hangs 2.5 higher (four minutes before the open door of the sanctum) */
+{
+    uint32_t size, hw, data, i;
+    if (pool(0x4ECBD0, &size, &hw, &data)) for (i = 0; i < hw; i++) {
+        uint32_t e = data + i * size, obj;
+        if (MEM16(e) && MEM8(e + 3) == 7 && (obj = MEM32(e + 8)) && hypotf(MEMF(obj + 0x64) - at.x, MEMF(obj + 0x68) - at.y) < 0.8f) return MEMF(obj + 0x140);
+    }
+    return -1.0f;
+}
+static int ng_next(V3 me, V3 goal, DWORD now, V3 *wp);
+/* The Great Journey's prison hall (e6): the way out opens once at most two of the first Brutes are alive, he comes with two plasma
+ * guns nearly empty (18 lives, 2026-12-29). Unseen in,
+ * the energy blade and a carbine from the platform, where nobody sees him; the fight after that is the usual one (the cell shields
+ * take no harm from rounds). Once a life */
+static int s_jb_done, s_jb_arm; static DWORD s_cut_t, s_cut_shoot, s_jb_x; static V3 s_cut_at;
+static int prison_run(V3 me, DWORD now, V3 *to)
+{
+    static const struct { int name; V3 at; } sh[2] = { { 5, { 42.4f, 7.9f, 22.1f } }, { 2, { 38.9f, 16.9f, 22.1f } } };
+    static const V3 blade = { 31.5f, 11.1f, 22.8f };
+    static DWORD life, from, said, cloak, look_t; static float body[2]; static int sword_there; V3 wp; uint32_t size, hw, data, i; int k, n;
+    if (!strstr(s_mem_map, "08b_") || g_h2_ng_bsp != 1 || me.z < 20.4f || me.z > 25.0f || me.x < 18.0f || me.x > 47.0f || me.y < 4.0f || me.y > 20.0f) { from = 0; return 0; }
+    if (life != s_life_t || !from) { life = s_life_t; from = now; cloak = 0; look_t = 0; }
+    if (now - from > 60000) return 0;
+    if (now - look_t > 300 && pool(0x4ECBD0, &size, &hw, &data)) {
+        look_t = now; body[0] = body[1] = 0; sword_there = 0;
+        for (i = 0; i < hw; i++) {
+            uint32_t e = data + i * size, o; const char *nm;
+            if (!MEM16(e) || !(o = MEM32(e + 8))) continue;
+            if (MEM8(e + 3) == 6) { for (k = 0; k < 2; k++) if ((int16_t)MEM16(o + 0xAC) == sh[k].name) body[k] = MEMF(o + 0xEC); }
+            else if (MEM8(e + 3) == 2 && MEM32(o + 0x14) == NONE_IDX && dist3d(v3_at(o + 0x64), blade) < 3.0f && (nm = tag_name(MEM32(o))) && strstr(nm, "energy_blade")) sword_there = 1;
+        }
+        s_jb_done = body[0] <= 0.0f;
+    }
+    if (!s_jb_arm && now - from < 30000) {
+        if (me.x > 25.0f && !cloak) cloak = now;
+        if (cloak && now - cloak < 400) s_rush_t = now;
+        V3 foot = { 27.4f, 12.0f, 21.4f };
+        if (now - said > 1000) { said = now; bot_log("[BOT] jailbreak: to the weapons on the platform, at %.1f %.1f %.1f, shields %.2f\n", me.x, me.y, me.z, s_my_sh); }
+        s_dash = 1; s_run_t = now;
+        n = me.z > 21.7f && me.x > 27.6f && me.x < 33.0f;      /* on the ramp or up there */
+        if (n) *to = me.x < 30.4f && fabsf(me.y - 12.0f) > 0.7f ? v3(me.x, 12.0f, me.z) : blade;
+        else if (dist2d(me, foot) < 0.6f) *to = v3(30.6f, 12.0f, 22.8f);
+        else if (me.x < 27.8f && fabsf(me.y - 12.0f) < 0.5f) *to = v3(30.6f, 12.0f, 22.8f);
+        else { s_ng_own = foot; s_ng_own_t = now; *to = ng_next(me, foot, now, &wp) == 1 ? wp : foot; }
+        if (dist2d(me, blade) < 1.0f && me.z > 22.2f) s_jb_x = now;      /* what to press there: h2_bot.c */
+        return 1;
+    }
+    return 0;
+}
 static int fore_run(V3 me, DWORD now, V3 *to)      /* 1: walk to *to, 2: stay there */
 {
+    if (prison_run(me, now, to)) return 1;
     if (g_h2_ng_bsp == 3 && strstr(s_mem_map, "08b_")) {
         static const float w[][2] = { { 3.0f, 163.0f }, { -1.5f, 167.0f }, { -1.5f, 172.0f }, { -1.7f, 178.0f }, { -1.7f, 184.0f }, { -2.5f, 190.0f }, { -4.5f, 194.0f }, { -8.0f, 196.5f } };
         if (me.x < -4.0f && me.x > -45.0f && me.y > 183.0f && me.y < 213.0f) return boss_run(me, now, to);
@@ -1705,7 +2023,7 @@ static int fore_run(V3 me, DWORD now, V3 *to)      /* 1: walk to *to, 2: stay th
         if (l == 2 && me.y < -57.0f) {      /* the sanctum's door opens when the battle's waves are over, a minute or so, whoever kills them: in the lift's corner till then */
             static DWORD in_t, last; static DWORD life;
             if (now - last > 3000 || life != s_life_t) { in_t = now; life = s_life_t; }
-            last = now; dv = door_open(v3(401.8f, -57.1f, 112.9f));
+            last = now; dv = door_up(v3(401.8f, -57.1f, 0));
             if (now - in_t < 75000 && dv < 0.3f) { if (me.y > -84.0f) return 0; *to = v3(399.7f, -90.3f, me.z); k = 2; }
             else if (dv < 0.4f && me.y > -59.6f) { *to = v3(401.8f, -58.4f, me.z); k = 2; }
         }
@@ -1730,6 +2048,15 @@ static int fore_step(V3 me, int fighting, DWORD now, V3 *g)
     if (g_h2_ng_bsp == 0) {
         if (me.z > 60.0f) {      /* up there */
             s_sw_walk = *g = v3(504.0f, -172.0f, me.z); s_sw_walk_t = s_cross_t = now; return 1;
+        }
+        {   /* off the first walkway onto the pipes or the two ledges below it: nothing leads back up */
+            static DWORD low, seen;
+            if (!(me.z < -23.6f && me.x > 540.0f && me.x < 564.0f && me.y > -171.0f && me.y < -148.0f)) low = 0;
+            else {
+                if (!low || now - seen > 2000) low = now;
+                seen = now;
+                if (now - low > 5000) { low = now; bot_log("[BOT] story: down at %.1f %.1f %.1f, no way up from here: back to the last checkpoint\n", me.x, me.y, me.z); MEM8(0x556E04) = 1; MEM8(0x556E05) = 1; MEM8(0x556DFF) = 1; }
+            }
         }
         if (me.z < -23.4f && me.x > 542.0f) return 0;
         if (me.x < 535.0f) west = 1;
@@ -1835,7 +2162,7 @@ static int piston_step(V3 me, int foe, DWORD now, V3 *g)
         if (MEM8(e + 3) == 8) { if (ns < 16) sws[ns++] = p; }
         else if (strstr(n, "piston") && dist3d(p, s_pist[k]) < vd) { vd = dist3d(p, s_pist[k]); v = MEMF(o + 0x140); pp = p; }
     }
-    for (i = 0; (int)i < ns; i++) if ((v < 0.0f || dist2d(sws[i], pp) < 2.0f) && dist3d(sws[i], me) < bd) { bd = dist3d(sws[i], me); sw = sws[i]; }      /* its own four: the last door's came down with it */
+    for (i = 0; (int)i < ns; i++) if ((v < 0.0f || dist2d(sws[i], pp) < 2.6f) && dist3d(sws[i], me) < bd) { bd = dist3d(sws[i], me); sw = sws[i]; }      /* its own four: the last door's came down with it */
     if (now - said > 10000) { said = now; bot_log("[BOT] wall door: number %d: value %.2f, nearest switch %.1f away; me %.1f %.1f %.1f\n", k + 1, v, bd < 1e8f ? bd : -1.0f, me.x, me.y, me.z); }
     if (v < 0.0f) return 0;
     if (was != v && (v > 0.95f) != (was > 0.95f)) bot_log("[BOT] wall door: number %d is %s\n", k + 1, v > 0.95f ? "in: through" : "shut or moving");
@@ -1852,10 +2179,51 @@ static int piston_step(V3 me, int foe, DWORD now, V3 *g)
         s_sw_walk = *g = dist2d(me, pp) > 1.5f ? v3(pp.x, pp.y, me.z) : me; s_sw_walk_t = now; return 1;
     }
     if (bd > 1e8f || v > 0.02f) return 0;
+    {   /* not down there with nothing to shoot: up to 25 s to find a gun first (2026-12-29: a checkpoint below with 0 rounds and no gun in reach) */
+        static DWORD e0, elife; static int ek = -1;
+        if (s_ckp_rounds >= 6) e0 = 0;
+        else if (ek != k || elife != s_life_t || !e0) { ek = k; elife = s_life_t; e0 = now; bot_log("[BOT] wall door: guns empty: a gun first, then number %d\n", k + 1); }
+        if (e0 && now - e0 < 25000) return 0;
+    }
+    if (k == 7 && me.x > -232.0f && bd > 3.0f && fabsf(me.z + 5.4f) < 1.6f) {
+        /* the hall before the eighth: about twelve of them, and no more come while he stays out of the boxes past the floor door. Not into them: back in the
+         * room behind and the shotgun as they come through the passage (2026-12-29: 7 deaths in the passage, the one pack that followed him back cost nothing) */
+        static DWORD life8, free8, hold8; static int st8; V3 at8; const V3 back = { -196.0f, 122.5f, -5.4f };
+        int n8 = foes_at(v3(me.x, me.y, me.z), 13.0f, me, &at8);
+        if (life8 != s_life_t || !hold8) { life8 = s_life_t; free8 = 0; hold8 = now; st8 = 0; }
+        if (n8 >= 2 || foe) free8 = 0; else if (!free8) free8 = now;
+        if (st8 == 0 && n8 >= 2 && now - hold8 < 150000 && s_ckp_rounds > 4) { st8 = 1; bot_log("[BOT] wall door: %d of them near: back to the room behind and let them come\n", n8); }
+        if (st8 == 1 && ((free8 && now - free8 > 3500) || now - hold8 > 150000 || s_ckp_rounds <= 4)) { st8 = 0; bot_log("[BOT] wall door: on to the switch, %d near, %lu s\n", n8, (unsigned long)(now - hold8) / 1000); }
+        if (st8 == 1) {
+            s_wait_t = now;
+            s_push_t = 0; s_push_hard = 0;
+            if (dist2d(me, back) > 3.5f && (a = ng_near(back, 2.0f, 1.5f)) >= 0) { s_dash = 1; *g = ng_v(a); } else { s_dash = 0; *g = me; }
+            return 1;
+        }
+    }
+    if (k == 8 && me.y > 97.5f && me.x > -234.0f && me.z < -7.5f) {
+        /* below the eighth: in the side room under the hole he is still outside tv_ledge_a_top_b, where the endless ones start: shoot the first few from there,
+         * and the save the level wants to make here is made as soon as it is quiet (2026-12-29: three times to the ninth switch and dead without it) */
+        static DWORD life9, free9, hold9; static int st9, d1; V3 at9; const V3 room = { -223.5f, 107.5f, -9.1f };
+        int n9 = foes_at(me, 11.0f, me, &at9);
+        if (life9 != s_life_t || !hold9 || now - hold9 > 120000) { life9 = s_life_t; hold9 = now; free9 = 0; st9 = 1; d1 = 0; bot_log("[BOT] wall door: below the eighth: waiting in the side room, %d near\n", n9); }
+        if (n9 || foe) free9 = 0; else if (!free9) free9 = now;
+        if (st9 == 1 && ((free9 && now - free9 > 6000) || now - hold9 > 60000 || s_ckp_rounds <= 4)) { st9 = 0; bot_log("[BOT] wall door: on to the ninth, %d near, %lu s\n", n9, (unsigned long)(now - hold9) / 1000); }
+        if (st9 == 1) {
+            s_push_t = 0; s_push_hard = 0; s_wait_t = now;
+            if (dist2d(me, room) > 1.8f && (a = ng_near(room, 1.5f, 1.2f)) >= 0) { s_dash = 1; *g = ng_v(a); } else { s_dash = 0; *g = me; }
+            return 1;
+        }
+        if (!d1 && me.x > -226.7f && me.y < 100.5f) {      /* on the walkway: the next ones are put there now, one with a gun that kills at once: let them come too */
+            d1 = 1; st9 = 1; hold9 = now - 15000; free9 = 0; bot_log("[BOT] wall door: on the walkway: back, and let the next ones come\n");
+            return 1;
+        }
+        if (!d1 && (a = ng_near(v3(-226.0f, 99.3f, -9.1f), 0.8f, 1.0f)) >= 0) { s_dash = 1; s_push_t = 0; s_push_hard = 0; s_wait_t = now; *g = ng_v(a); return 1; }
+    }
     {   /* what comes here comes for ever: after a minute it runs for the switch, and once it runs it goes through with it */
         static DWORD life; static int go;
         if (life != s_life_t) { life = s_life_t; go = 0; }
-        if (foe && bd > 2.0f && !go) { if ((now - since < 60000 && solo_lessons(me) < 3) || s_my_sh < 0.6f) return 0; go = 1; bot_log("[BOT] wall door: running for the switch, %.0f away\n", bd); }
+        if (foe && bd > 2.0f && !go) { if ((now - since < 60000 && solo_lessons(me) < 3 && !(k == 8 && bd < 20.0f)) || s_my_sh < (k == 8 ? 0.35f : 0.6f)) return 0; go = 1; bot_log("[BOT] wall door: running for the switch, %.0f away\n", bd); }
         if (go) {      /* the save place it was running for is under this floor: the switch first */
             s_dash = 1; s_go_t = now; s_push_t = 0; s_push_hard = 0;
             if (bd < 6.0f && bd > 1.1f && fabsf(sw.z - 0.6f - me.z) < 1.2f) { s_sw_walk = v3(sw.x, sw.y, me.z); s_sw_walk_t = now; }
@@ -1868,6 +2236,70 @@ static int piston_step(V3 me, int foe, DWORD now, V3 *g)
     return 1;
 }
 
+/* a save that needs a quiet moment ("game_save_no_timeout"): once its place is touched, back into shelter until it is made
+ * (Sacred Icon below the eighth floor door, the way out of factory 2: he ran on and died without it, 2026-12-29) */
+static const struct { const char *map; V3 lo, hi, hold; uint32_t most; } s_svw[] = {
+    { "06b_floodzone", { 276.5f, -46.0f, -202.0f }, { 292.0f, -33.0f, -192.0f }, { 270.5f, -39.5f, -197.0f }, 60000 },
+    { "07a_highcharity", { -204.1f, -122.8f, 7.5f }, { -198.3f, -116.4f, 10.5f }, { -206.5f, -105.0f, 8.1f }, 50000 },      /* the lower hall: its far corner starts the talk that ends in a save */
+};
+static int quiet_step(V3 me, DWORD now, V3 *g)
+{
+    static DWORD life, t0; static int cur = -1, over = -1; int i, a; static uint8_t made[sizeof s_svw / sizeof *s_svw];
+    if (life != s_life_t) { life = s_life_t; cur = over = -1; }
+    if (cur < 0) {
+        for (i = 0; i < (int)(sizeof s_svw / sizeof *s_svw); i++)
+            if (i != over && !made[i] && strstr(s_mem_map, s_svw[i].map) && me.x > s_svw[i].lo.x && me.x < s_svw[i].hi.x && me.y > s_svw[i].lo.y && me.y < s_svw[i].hi.y && me.z > s_svw[i].lo.z && me.z < s_svw[i].hi.z) break;
+        if (i >= (int)(sizeof s_svw / sizeof *s_svw)) return 0;
+        if (s_ck_seen_t && now - s_ck_seen_t < 4000) { over = i; return 0; }
+        cur = i; t0 = now; bot_log("[BOT] save: its place is touched: back to %.1f %.1f until it is made\n", s_svw[i].hold.x, s_svw[i].hold.y);
+    }
+    if ((s_ck_seen_t && (int)(s_ck_seen_t - t0) > 0) || now - t0 > s_svw[cur].most) { bot_log("[BOT] save: %s after %lu s: on\n", s_ck_seen_t && (int)(s_ck_seen_t - t0) > 0 ? "made" : "not made", (unsigned long)(now - t0) / 1000); if (s_ck_seen_t && (int)(s_ck_seen_t - t0) > 0) made[cur] = 1; over = cur; cur = -1; return 0; }
+    s_push_t = 0; s_push_hard = 0; s_wait_t = now;
+    if (dist2d(me, s_svw[cur].hold) > 2.5f && (a = ng_near(s_svw[cur].hold, 2.0f, 1.5f)) >= 0) { s_dash = 1; *g = ng_v(a); } else { s_dash = 0; *g = me; }
+    return 1;
+}
+/* halls full of Flood that do not come for ever: wait for them in the narrow place before the hall, then through (Sacred Icon, 2026-12-29:
+ * the hall before the eighth floor door, 40 deaths running in, none of the packs that came to him cost more than one) */
+static const struct { const char *map; V3 lo, hi, hold; uint32_t most; } s_den[] = {
+    { "06a_sentinelwalls", { -226.0f, 58.0f, -14.0f }, { -203.0f, 80.0f, -11.0f }, { -221.0f, 76.2f, -12.6f }, 100000 },
+    { "06a_sentinelwalls", { -216.0f, 25.0f, -14.5f }, { -197.0f, 58.0f, -11.0f }, { -206.3f, 51.5f, -13.0f }, 80000 },
+    { "06a_sentinelwalls", { -216.0f, -12.0f, -14.5f }, { -197.0f, 24.0f, -11.0f }, { -206.2f, 17.0f, -13.0f }, 80000 },
+    { "06a_sentinelwalls", { -190.5f, -16.5f, -103.0f }, { -176.0f, -3.5f, -98.0f }, { -188.0f, -12.8f, -100.7f }, 50000 },      /* the landing under the long slide: the small room beside it */
+    { "06b_floodzone", { 228.0f, -38.0f, -203.0f }, { 247.0f, -28.0f, -195.0f }, { 230.0f, -31.5f, -199.4f }, 120000 },      /* the cave behind the gorge: its Flood are placed once */
+    { "07a_highcharity", { -221.0f, -111.0f, 7.5f }, { -196.0f, -96.0f, 10.5f }, { -217.8f, -98.0f, 8.1f }, 70000 },      /* the lower hall: Brutes in two lots, placed once: at the lift door they come one at a time */
+    { "07a_highcharity", { 6.0f, -167.0f, -17.0f }, { 28.0f, -150.0f, -12.0f }, { 8.8f, -155.4f, -15.3f }, 90000 },      /* the first garden's far half: Elites, two with swords, two in the air: from the alcove, not out in the middle of them */
+    { "07a_highcharity", { 336.0f, -183.0f, -12.0f }, { 358.0f, -161.0f, -5.0f }, { 339.0f, -172.0f, -8.9f }, 170000 },      /* the room before the Mausoleum's bridge: a second lot comes in when he steps into its far half: back to the door for them */
+    { "07a_highcharity", { 360.0f, -179.0f, -12.0f }, { 399.5f, -165.0f, -5.0f }, { 362.5f, -170.8f, -8.9f }, 90000 },      /* the bridge: its last lot (two Hunters, Grunts) stands bunched at the far end: at the near end they come one after the other */
+    { "08b_deltacontrol", { 24.8f, -2.0f, 20.3f }, { 50.0f, 23.5f, 26.0f }, { 19.3f, 15.0f, 21.3f }, 120000 },      /* the prison hall: five Brutes and Jackals up on the gallery (5 lives of 45 s): behind its narrow door, the freed Elites go on fighting in there */
+    { "07b_forerunnership", { 534.0f, -177.5f, -23.0f }, { 553.0f, -166.3f, -18.0f }, { 548.6f, -161.5f, -20.7f }, 100000 },      /* High Charity's first hall: Brutes and Flood at each other's throats: from the walkway he came in by (12 s a life in the middle) */
+    { "08a_deltacliffs", { 113.0f, 121.5f, 63.0f }, { 150.0f, 139.5f, 67.6f }, { 117.6f, 143.5f, 64.3f }, 110000 },      /* the room with the ledge over it: Brutes with brute shots up there, no cover in its middle: at the foot of the way in */
+    { "08a_deltacliffs", { 137.0f, 97.0f, 65.5f }, { 143.2f, 106.0f, 69.0f }, { 140.8f, 102.2f, 66.5f }, 100000 },      /* the stair tower: every floor is a drop with no way back up: from its top down at them first */
+    { "08a_deltacliffs", { 125.0f, 66.0f, 53.0f }, { 151.0f, 84.0f, 58.0f }, { 152.0f, 77.8f, 55.5f }, 120000 },      /* the ledge over the canyon: five Brutes and Jackals at its door: back round the pillar for them (10 lives of seconds) */
+};
+static int den_step(V3 me, int foe, DWORD now, V3 *g)
+{
+    static DWORD life, free_t, from, foe_t; static int st, cur = -1; int i, n, a; V3 at;
+    for (i = 0; i < (int)(sizeof s_den / sizeof *s_den); i++)
+        if (strstr(s_mem_map, s_den[i].map) && me.x > s_den[i].lo.x && me.x < s_den[i].hi.x && me.y > s_den[i].lo.y && me.y < s_den[i].hi.y && me.z > s_den[i].lo.z && me.z < s_den[i].hi.z) break;
+    if (i >= (int)(sizeof s_den / sizeof *s_den)) return 0;
+    if (s_den[i].lo.x == 360.0f && me.x > 378.0f) {      /* the rod gun before them, then its rods into the bunch from 12 away */
+        if (rod_dash(now)) { s_push_t = 0; s_push_hard = 0; return 0; }
+        if (now - s_rods_t < 400 && foe && s_my_sh > 0.3f) { s_push_t = 0; s_push_hard = 0; s_dash = 0; s_wait_t = now; *g = (a = ng_near(v3(388.0f, -172.3f, -9.7f), 1.5f, 1.5f)) >= 0 && fabsf(me.x - 388.0f) > 2.0f ? ng_v(a) : me; return 1; }
+    }
+    if (s_den[i].lo.x == 360.0f && (now - s_run_t < 400 || (me.x < 383.0f && foes_at(me, 26.0f, me, &at) <= 2))) return 0;      /* the sprint for the entrance has begun, or few are left */
+    if (strstr(s_mem_map, "08b_") && (now - s_run_t < 1400 || now - s_cut_t < 400 || s_jb_arm || s_jb_done)) return 0;
+    if (i != cur || life != s_life_t || !from) { cur = i; life = s_life_t; from = now; free_t = 0; foe_t = now; st = 0; }
+    n = foes_at(me, 14.0f, me, &at);
+    foe = foe && now - s_visible_t < 1500;      /* seen, not just known of behind a wall */
+    if (foe) foe_t = now; if (n >= 2 || foe) free_t = 0; else if (!free_t) free_t = now;
+    if (!st && foe && n >= 2 && now - from < s_den[i].most && s_ckp_rounds > 4) { st = 1; bot_log("[BOT] den: %d near: waiting for them at %.1f %.1f %.1f\n", n, s_den[i].hold.x, s_den[i].hold.y, s_den[i].hold.z); }
+    if (st && ((free_t && now - free_t > 3500) || now - foe_t > 6000 || now - from > s_den[i].most || s_ckp_rounds <= 4)) { st = 0; bot_log("[BOT] den: on through it, %d near, %lu s\n", n, (unsigned long)(now - from) / 1000); }
+    if (!st) return 0;
+    s_push_t = 0; s_push_hard = 0; s_wait_t = now;
+    if (dist2d(me, s_den[i].hold) > 3.0f && (a = ng_near(s_den[i].hold, 2.0f, 1.5f)) >= 0) { s_dash = 1; *g = ng_v(a); } else { s_dash = 0; *g = me; }
+    return 1;
+}
+static DWORD s_plug_t;      /* standing on the big plug: its edges are the end of the floor, fight or not */
 /* Sacred Icon: the big plug in the hall below the fifth door: four locks, then its own switch, then it carries him across */
 static int plug_step(V3 me, int foe, DWORD now, V3 *g)
 {
@@ -1890,6 +2322,15 @@ static int plug_step(V3 me, int foe, DWORD now, V3 *g)
     d = v3(me.x - fr.p.x, me.y - fr.p.y, me.z - fr.p.z);
     lo = v3(d.x * fr.f.x + d.y * fr.f.y + d.z * fr.f.z, d.x * fr.l.x + d.y * fr.l.y + d.z * fr.l.z, d.x * fr.u.x + d.y * fr.u.y + d.z * fr.u.z);
     on = fabsf(lo.x) < 8.0f && fabsf(lo.y) < 7.0f && lo.z > 2.0f && lo.z < 6.5f; far_end = fr.p.x > -300.0f;
+    if (!far_end && fabsf(lo.x) < 8.5f && fabsf(lo.y) < 7.0f && lo.z > 0.5f && lo.z < 6.5f) {
+        static DWORD rs; int j;
+        s_plug_t = now;
+        if (now - rs > 10000 && s_ngr_n > 1 && now - s_ngr_t < 3000) {      /* the way it takes on it, to look at */
+            char b[900]; int l = 0; rs = now;
+            for (j = s_ngr_pos; j < s_ngr_n && j < s_ngr_pos + 34 && l < 850; j++) { V3 q = ng_v(s_ngr[j]); int e = j + 1 < s_ngr_n ? ng_dir(s_ngr[j], s_ngr[j + 1]) : -1; l += sprintf(b + l, " %.1f,%.1f,%.1f/%d", q.x, q.y, q.z, e >= 0 && e < 8 ? g_h2_ng[s_ngr[j]].t[e] : e); }
+            bot_log("[BOT] plug: way:%s\n", b);
+        }
+    }
     for (k = 0; k < nl; k++) if ((o = object_ptr(lock[k])) && MEMF(o + 0x140) < 0.5f) { left++; at = v3_at(o + 0x30); if (dist3d(at, me) < bd) { bd = dist3d(at, me); sw = o; } }
     if (now - said > 10000) { said = now; bot_log("[BOT] plug: at %.1f %.1f %.1f fwd %.2f %.2f, %d of %d locks left, its own switch %s; me %.1f %.1f %.1f of it, on it %d\n", fr.p.x, fr.p.y, fr.p.z, fr.f.x, fr.f.y, left, nl, own != NONE_IDX && object_ptr(own) ? "there" : "not there", lo.x, lo.y, lo.z, on); }
     if (now - still_t > 2500 && scan_far != far_end && g_h2_ng_full == g_h2_ng_gen && g_h2_ng_on_want != 1 && g_h2_ng_on_want != 2 && dist3d(me, fr.p) < 30.0f) {      /* its floor, where it stands */
@@ -1924,6 +2365,118 @@ static int plug_step(V3 me, int foe, DWORD now, V3 *g)
     if (now - press0 > 5000) { press0 = now; bot_log("[BOT] plug: pressing the switch at %.1f %.1f %.1f, %.1f away (%d locks left)\n", at.x, at.y, at.z, bd, left); }
     if (bd > 1.2f) { s_sw_walk = at; s_sw_walk_t = now; }
     return 1;
+}
+/* the floor of a car under way, in the car's own frame: felt out with rays while he rides (from a checkpoint half way there is no
+ * scan of it from the dock), then the way on it to a gun or back up to the panel (Regret, 2026-12-29: pinned under its middle, 80 s) */
+#define CM_X 48
+#define CM_Y 28
+#define CM_F 3
+#define CM_S 0.4f
+static float s_cm_z[CM_X * CM_Y * CM_F]; static uint8_t s_cm_e[CM_X * CM_Y * CM_F][8], s_cm_rim[CM_X * CM_Y * CM_F];      /* floor height, -99 none; 1 + the floor it leads to, +4 a jump */
+static uint32_t s_cm_car; static int s_cm_at, s_cm_ph; static Frame s_cm_fr;
+static const int CM_DX[8] = { 1, 1, 0, -1, -1, -1, 0, 1 }, CM_DY[8] = { 0, 1, 1, 1, 0, -1, -1, -1 };
+static V3 cm_loc(V3 p)
+{
+    V3 d = v3(p.x - s_gon_fr.p.x, p.y - s_gon_fr.p.y, p.z - s_gon_fr.p.z);
+    return v3(d.x * s_gon_fr.f.x + d.y * s_gon_fr.f.y + d.z * s_gon_fr.f.z, d.x * s_gon_fr.l.x + d.y * s_gon_fr.l.y + d.z * s_gon_fr.l.z, d.x * s_gon_fr.u.x + d.y * s_gon_fr.u.y + d.z * s_gon_fr.u.z);
+}
+static int cm_ray(float x0, float y0, float z0, float x1, float y1, float z1) { return !ray_test(s_my_index, NONE_IDX, on_frame(&s_cm_fr, x0, y0, z0), on_frame(&s_cm_fr, x1, y1, z1), 0x0080000Du); }
+static void cm_rays(void)      /* game thread: a part of it each time */
+{
+    int n, c, f, k;
+    for (n = 0; n < 40 && s_cm_ph < 2; n++) {
+        int cx = s_cm_at % CM_X, cy = s_cm_at / CM_X; float x = (cx - CM_X / 2 + 0.5f) * CM_S, y = (cy - CM_Y / 2 + 0.5f) * CM_S;
+        if (s_cm_ph == 0) {
+            float z = 3.0f; int tries = 0;
+            for (f = 0; f < CM_F; f++) s_cm_z[s_cm_at * CM_F + f] = -99.0f;
+            for (f = 0; f < CM_F && z > -4.5f && tries < 5; tries++) {
+                float h;
+                if (!cm_ray(x, y, z, x, y, -5.0f)) break;
+                h = z + (-5.0f - z) * s_ray_t;
+                if (z - h > 0.05f && !cm_ray(x, y, h + 0.12f, x, y, h + 0.75f)) s_cm_z[s_cm_at * CM_F + f++] = h;
+                z = h - 0.35f;
+            }
+        } else for (f = 0; f < CM_F; f++) {
+            float z = s_cm_z[c = s_cm_at * CM_F + f]; int walk = 0;
+            memset(s_cm_e[c], 0, 8); s_cm_rim[c] = 0;
+            if (z < -50.0f) continue;
+            for (k = 0; k < 8; k++) {
+                int nx = cx + CM_DX[k], ny = cy + CM_DY[k], g, b = -1; float q, top;
+                if (nx < 0 || ny < 0 || nx >= CM_X || ny >= CM_Y) continue;
+                for (g = 0; g < CM_F; g++) if ((q = s_cm_z[(ny * CM_X + nx) * CM_F + g]) > -50.0f && q < z + 0.95f && (b < 0 || q > s_cm_z[(ny * CM_X + nx) * CM_F + b])) b = g;
+                if (b < 0) continue;
+                q = s_cm_z[(ny * CM_X + nx) * CM_F + b]; top = q > z ? q : z;
+                if (cm_ray(x, y, top + 0.42f, x + CM_DX[k] * CM_S, y + CM_DY[k] * CM_S, top + 0.42f)) continue;
+                s_cm_e[c][k] = (uint8_t)(1 + b + (q > z + 0.38f ? 4 : 0));
+                if (fabsf(q - z) < 0.38f) walk++;
+            }
+            s_cm_rim[c] = (uint8_t)(8 - walk);
+        }
+        if (++s_cm_at >= CM_X * CM_Y) { s_cm_at = 0; s_cm_ph++; }
+    }
+}
+static int cm_cell(V3 l, float r)      /* the floor point nearest to a place in the car */
+{
+    int cx = (int)floorf(l.x / CM_S) + CM_X / 2, cy = (int)floorf(l.y / CM_S) + CM_Y / 2, i, j, f, b = -1; float bd = r;
+    for (j = cy - 3; j <= cy + 3; j++) for (i = cx - 3; i <= cx + 3; i++) for (f = 0; f < CM_F; f++) {
+        int c = (j * CM_X + i) * CM_F + f; float x, y, d;
+        if (i < 0 || j < 0 || i >= CM_X || j >= CM_Y || s_cm_z[c] < -50.0f) continue;
+        x = (i - CM_X / 2 + 0.5f) * CM_S - l.x; y = (j - CM_Y / 2 + 0.5f) * CM_S - l.y;
+        d = sqrtf(x * x + y * y) + 1.5f * fabsf(s_cm_z[c] - l.z);
+        if (d < bd) { bd = d; b = c; }
+    }
+    return b;
+}
+static int cm_next(V3 me, V3 to, DWORD now, V3 *wp, int *jump)      /* 1: *wp is the next step to it on the car's floor */
+{
+    static float dist[CM_X * CM_Y * CM_F]; static int goal = -1, q[CM_X * CM_Y * CM_F + 1]; static uint8_t in[CM_X * CM_Y * CM_F]; static DWORD t0; static uint32_t car;
+    const int N = CM_X * CM_Y * CM_F; int a, b, c, k, h = 0, t = 0, s;
+    if (s_cm_ph < 2) return 0;
+    a = cm_cell(cm_loc(me), 1.6f); b = cm_cell(cm_loc(to), 1.6f);
+    if (a < 0 || b < 0) return 0;
+    if (a == b) { *wp = to; return 1; }
+    if (b != goal || car != s_cm_car) {      /* from the goal outward, over the edges that lead to it */
+        goal = b; car = s_cm_car; t0 = now;
+        for (c = 0; c < N; c++) { dist[c] = 1e9f; in[c] = 0; }
+        dist[b] = 0; q[t++] = b; in[b] = 1;
+        while (h != t) {
+            int cx, cy, f; c = q[h]; h = (h + 1) % (N + 1); in[c] = 0; f = c % CM_F; cx = c / CM_F % CM_X; cy = c / CM_F / CM_X;
+            for (k = 0; k < 8; k++) {      /* the neighbour whose edge k comes here */
+                int nx = cx - CM_DX[k], ny = cy - CM_DY[k], g;
+                if (nx < 0 || ny < 0 || nx >= CM_X || ny >= CM_Y) continue;
+                for (g = 0; g < CM_F; g++) {
+                    int m = (ny * CM_X + nx) * CM_F + g, e = s_cm_e[m][k]; float d;
+                    if (!e || ((e - 1) & 3) != f) continue;
+                    d = dist[c] + ((k & 1) ? 1.414f : 1.0f) + (((e - 1) & 4) ? 6.0f : 0) + s_cm_rim[m] * 0.35f;
+                    if (d < dist[m] - 0.01f) { dist[m] = d; if (!in[m]) { in[m] = 1; q[t] = m; t = (t + 1) % (N + 1); } }
+                }
+            }
+        }
+    }
+    if (dist[a] > 1e8f) return 0;
+    *jump = 0;
+    for (s = 0, c = a; s < 2 && c != b; s++) {
+        int bk = -1, bn = -1; float bd = 1e9f;
+        for (k = 0; k < 8; k++) {
+            int e = s_cm_e[c][k], m;
+            if (!e) continue;
+            m = ((c / CM_F / CM_X + CM_DY[k]) * CM_X + c / CM_F % CM_X + CM_DX[k]) * CM_F + ((e - 1) & 3);
+            if (dist[m] + (((e - 1) & 4) ? 6.0f : 0) < bd) { bd = dist[m] + (((e - 1) & 4) ? 6.0f : 0); bk = k; bn = m; }
+        }
+        if (bn < 0) return 0;
+        if ((s_cm_e[c][bk] - 1) & 4) { *jump = 1; c = bn; break; }
+        c = bn;
+    }
+    *wp = on_frame(&s_gon_fr, (c / CM_F % CM_X - CM_X / 2 + 0.5f) * CM_S, (c / CM_F / CM_X - CM_Y / 2 + 0.5f) * CM_S, s_cm_z[c]);
+    return 1;
+}
+static void cm_say(void)      /* its floor as rows of text in the log: height in half metres from -4 as a digit */
+{
+    int x, y, f; char row[CM_X + 1];
+    for (y = CM_Y - 1; y >= 0; y--) {
+        for (x = 0; x < CM_X; x++) { float z = s_cm_z[(y * CM_X + x) * CM_F]; for (f = 1; z > 1.0f && f < CM_F; f++) z = s_cm_z[(y * CM_X + x) * CM_F + f]; row[x] = z < -50.0f ? '.' : (char)('0' + (int)((z + 4.0f) * 2.0f) % 10); }
+        row[CM_X] = 0; bot_log("[BOT] car floor %2d %s\n", y, row);
+    }
 }
 /* a car on a cable (Regret's gondolas): the panel is fixed to the car, and the car stops when the player leaves its middle.
  * Its floor is scanned while it stands at the dock; on the way everything is told from the car itself. 1: *g set */
@@ -1967,7 +2520,9 @@ static int gondola_step(V3 me, int fighting, DWORD now, V3 *g)
         bot_log("[BOT] gondola: at the dock (value %.2f): scanning its floor\n", v);
     }
     if (on && side < 0) {      /* under way, or stopped half way for a fight: at the panel, whatever comes */
-        on_t = now; end_t = 0; press0 = 0; s_ride_t = now; s_ride_at = st; *g = st;
+        on_t = now; end_t = 0; press0 = 0; s_ride_t = now; s_ride_at = st; *g = st; s_gon_t = now; s_gon_fr = fr;
+        if (s_cm_car != car) { s_cm_car = car; s_cm_at = s_cm_ph = 0; }
+        if (s_cm_ph < 2) { s_cm_fr = fr; gt_run(cm_rays); if (s_cm_ph == 2) cm_say(); }
         return 1;
     }
     if (on && side == 1 - from && on_t && now - on_t < 600000 && !end_t) { end_t = now; bot_log("[BOT] gondola: across\n"); }
@@ -2017,6 +2572,23 @@ static int elev_step(V3 me, DWORD now, V3 *g)
     p = v3_at(o + MEM16(o + 0x116) + 40); v = MEMF(o + 0x140);
     if (dist3d(p, last) > 0.01f) { move_t = now; last = p; }
     if (now - said > 5000 && v > 0.005f && v < 0.995f) { said = now; bot_log("[BOT] elevator: at %.1f %.1f %.1f, value %.3f, part %d; me %.1f %.1f %.1f\n", p.x, p.y, p.z, v, g_h2_ng_bsp, me.x, me.y, me.z); }
+    if (v > 0.995f && now - move_t > 500 && dist2d(p, me) < 1.35f && fabsf(me.z - p.z) < 1.5f) {      /* over there: its walls are not on the floor map (a minute in the cabin, 2026-12-29): out on the side away from its panel */
+        static DWORD in_t, in_last, tell; float bd = 1.8f; V3 sw = p; int have = 0;
+        if (now - in_last > 1000) in_t = now;
+        in_last = now;
+        if (now - in_t < 12000 && pool(0x4ECBD0, &size, &hw, &data)) {
+            for (i = 0; i < hw; i++) {
+                uint32_t e = data + i * size, obj; const char *n;
+                if (!MEM16(e) || MEM8(e + 3) != 8 || !(obj = MEM32(e + 8)) || !(n = tag_name(MEM32(obj))) || !strstr(n, "switch")) continue;
+                if (dist2d(v3_at(obj + 0x30), p) < bd && fabsf(v3_at(obj + 0x30).z - p.z) < 2.5f) { bd = dist2d(v3_at(obj + 0x30), p); sw = v3_at(obj + 0x30); have = 1; }
+            }
+            if (have && bd > 0.3f) {
+                s_ride_t = now; s_ride_at = v3(p.x + (p.x - sw.x) / bd * 3.4f, p.y + (p.y - sw.y) / bd * 3.4f, me.z); *g = s_ride_at;
+                if (now - tell > 5000) { tell = now; bot_log("[BOT] elevator: there; out of it toward %.1f %.1f, the panel is at %.1f %.1f\n", g->x, g->y, sw.x, sw.y); }
+                return 1;
+            }
+        } else in_last = now;
+    }
     if (v < 0.005f || v > 0.995f || dist2d(p, me) > 1.6f) { if (was) { was = 0; bot_log("[BOT] elevator: it stands at %.1f %.1f %.1f\n", p.x, p.y, p.z); } return 0; }
     was = 1; s_ride_t = now; s_ride_at = dist2d(p, me) < 0.5f ? me : p; *g = s_ride_at;
     return 1;
@@ -2072,7 +2644,47 @@ static int key_hold(V3 me, DWORD now, uint32_t mine, Enemy *en, int n_en, V3 *mo
 /* on a car under way: its own place, not where the floor map or a fight would have it */
 static int ride_hold(V3 me, DWORD now, int fighting, V3 *move, int *moving)
 {
+    /* Cairo's big lift brings six of them up: from the landing, not in among them on it (2026-12-28: twice dead there) */
+    if (g_h2_ng_bsp == 3 && strstr(s_mem_map, "01b_spacestation") && me.x > -4.6f && me.x < 4.6f && me.y > -62.0f && me.y < -41.0f && me.z < 3.3f && me.z > -7.0f) {      /* on it while it moves: in its middle; its front edge pushes one off under it (a step too soon at the bottom: dead) */
+        static DWORD look, mv_t; static V3 at; V3 p;
+        if (now - look > 200) { look = now; if (lift_platform(v3(0.0f, -50.0f, 0.0f), 9.0f, &p) != NONE_IDX) { if (dist3d(p, at) > 0.02f) mv_t = now; at = p; } }
+        if (now - mv_t < 1200 && fabsf(me.z - at.z) < 1.0f && fabsf(me.y - at.y) < 5.0f && me.z < 2.9f) {
+            if (dist2d(me, at) > (fighting ? 2.0f : 0.8f)) { move->x = at.x - me.x; move->y = at.y - me.y; *moving = 1; }
+            else if (!fighting) { move->x = move->y = 0; *moving = 0; }
+            s_unstick_until = 0; s_stuck_t = now; s_probe_off_until = now + 300;
+            return 1;
+        }
+    }
+    if (g_h2_ng_bsp == 3 && s_near_n >= 2 && now - s_visible_t < 8000 && me.z > 2.3f && me.x > -12.0f && me.x < 14.0f && me.y > -63.5f && me.y < -46.0f && strstr(s_mem_map, "01b_spacestation")) {
+        static DWORD said;
+        move->x = me.y > -61.5f ? 0.0f : 0.5f - me.x; move->y = -66.0f - me.y; *moving = 1;
+        if (now - said > 5000) { said = now; bot_log("[BOT] story: %d about: not onto the lift yet\n", s_near_n); }
+        return 1;
+    }
     if (now - s_ride_t > 400) return 0;
+    if (now - s_gon_t < 400 && s_pick_idx != NONE_IDX && object_ptr(s_pick_idx)) {      /* a gun that lies in the car: to it, not nailed to the panel (Regret, the night of 2026-12-28: empty with four guns within 5 of him, 950 deaths) */
+        static uint32_t was; static float best; static DWORD best_t, side_t; static int sgn = 1;
+        V3 p = v3_at(object_ptr(s_pick_idx) + 0x64); float d = dist2d(p, me);
+        if (gon_has(p)) {
+            if (was != s_pick_idx) { was = s_pick_idx; best = d; best_t = now; side_t = 0; bot_log("[BOT] gondola: to the gun in the car, %.1f away\n", d); }
+            if (d < best - 0.2f) { best = d; best_t = now; }
+            else if (now - best_t > 900 && d > 1.0f) { best_t = now + 700; best = d + 1.0f; side_t = now + 700; sgn = -sgn; }
+            move->x = p.x - me.x; move->y = p.y - me.y; *moving = d > 0.3f;
+            if ((int)(side_t - now) > 0) { float x = move->x; move->x = -move->y * sgn; move->y = x * sgn; }      /* something between: round it */
+            { V3 w; int j = 0; if (*moving && d > 0.8f && cm_next(me, p, now, &w, &j)) { move->x = w.x - me.x; move->y = w.y - me.y; if (j) s_jump_until = now + 200; } }
+            if (!*moving) move->x = move->y = 0;
+            s_unstick_until = 0; s_stuck_t = now; s_probe_off_until = now + 300;
+            return 1;
+        }
+    }
+    if (now - s_gon_t < 400 && dist2d(me, s_ride_at) > 1.4f) {      /* back to the panel by the car's own floor */
+        V3 w; int j = 0;
+        if (cm_next(me, v3(s_ride_at.x, s_ride_at.y, s_gon_fr.p.z - 0.9f), now, &w, &j)) {
+            move->x = w.x - me.x; move->y = w.y - me.y; *moving = 1; if (j) s_jump_until = now + 200;
+            s_unstick_until = 0; s_stuck_t = now; s_probe_off_until = now + 300;
+            return 1;
+        }
+    }
     if (dist2d(me, s_ride_at) > (fighting ? 1.4f : 0.4f)) { move->x = s_ride_at.x - me.x; move->y = s_ride_at.y - me.y; *moving = 1; }
     else if (!fighting) { move->x = move->y = 0; *moving = 0; }
     s_unstick_until = 0; s_stuck_t = now; s_probe_off_until = now + 300;
@@ -2160,6 +2772,66 @@ static int journey_step(V3 me, DWORD now, V3 *g)
     if (now - said > 5000) { said = now; bot_log("[BOT] story: inside: point %d at %.1f %.1f %.1f, %.1f away, %s in this part's floor\n", k + 1, g->x, g->y, g->z, dist3d(me, *g), i >= 0 ? "" : "not"); }
     return 1;
 }
+/* Cairo Station's first room: the boarders blow its door in with four grenades (1st_waves), and he stood against it (5 deaths in
+ * the first 2 minutes, 2026-12-28). He waits at the far end, in cover range of the balcony, and stays until no wave has come for 12 s */
+static int first_room(V3 me, int fighting, DWORD now, V3 *g)
+{
+    static const V3 spot = { 81.5f, -25.0f, 3.0f }; static char map[64]; static DWORD in_t, foe_t, life, said; static int over; static DWORD over_t; int i, a;
+    if (!strstr(s_mem_map, "01b_spacestation")) { map[0] = 0; return 0; }
+    if (strcmp(map, s_mem_map)) { snprintf(map, sizeof map, "%s", s_mem_map); in_t = foe_t = 0; over = 0; life = s_life_t; }
+    if (over && !fighting && s_st_g == 0 && now - over_t < 45000 && me.x > 72.6f && me.y < -19.0f && me.z < 6.5f) {      /* the way out opens when he comes up to it */
+        static const V3 out = { 75.8f, -31.2f, 3.0f };
+        if ((a = ng_near(out, 1.5f, 1.0f)) >= 0 && dist2d(me, out) > 1.3f && me.y > -31.6f) { *g = ng_v(a); return 1; }
+        s_sw_walk = *g = v3(72.0f, -32.1f, me.z); s_sw_walk_t = now;
+        return 1;
+    }
+    if (over || s_st_g != 0 || g_h2_ng_bsp != 0) return 0;
+    if (life != s_life_t) { life = s_life_t; in_t = 0; if (foe_t) foe_t = 1; }
+    if (me.x < 69.0f || me.y > -19.0f || me.z > 6.5f) return 0;      /* not in it yet */
+    if (!in_t) { in_t = now; bot_log("[BOT] story: the first room: waiting for the boarders at %.1f %.1f, away from their door\n", spot.x, spot.y); }
+    if (now - s_visible_t < 1500) foe_t = now;
+    if (foe_t > 1 ? now - foe_t > 12000 : now - in_t > (foe_t ? 22000u : 75000u)) {
+        over = 1; over_t = now;
+        for (i = 0; i < s_st_n; i++) if (!strncmp(s_st[i].nm, "1st_cov_wv", 10) || !strncmp(s_st[i].nm, "1st_hum", 7)) s_st[i].done = 1;
+        s_st_skip = 1;
+        bot_log("[BOT] story: the first room is quiet: on\n");
+        return 0;
+    }
+    if ((a = ng_near(spot, 2.0f, 1.0f)) < 0) return 0;
+    *g = ng_v(a);
+    if (dist2d(me, *g) < 1.0f) *g = me;
+    if (now - said > 15000) { said = now; bot_log("[BOT] story: first room, %.1f from the waiting place\n", dist2d(me, spot)); }
+    return 1;
+}
+/* doors the enemy blows in when the room is won: until it is gone he keeps well off it (Cairo's first hangar, 2026-12-28: he leaned on it
+ * and died with it). With nobody in view for half a minute he looks round the room for the last one hiding */
+static int blown_door(V3 me, int fighting, DWORD now, V3 *g)
+{
+    static const struct { const char *map; int part; V3 door, look[4]; float r; int stays; } D[] = {
+        { "01b_spacestation", 2, { 56.7f, -46.5f, 3.0f }, { { 66.0f, -43.0f, 3.0f }, { 72.0f, -46.0f, 3.0f }, { 67.0f, -52.0f, 3.0f }, { 64.5f, -39.5f, 3.0f } }, 22.0f, 0 },
+        /* Outskirts, the Hunters' door: the waves before them come only while he is not near it (tv_e1_cov_inf1_unsafe) nor at the
+         * yard's far sides, so he holds the middle (2026-12-28: leaned on the door for minutes and nobody came). It stays, opened */
+        { "03a_oldmombasa", 0, { -570.9f, -612.0f, 0.1f }, { { -586.0f, -614.0f, 0.0f }, { -580.0f, -624.0f, 0.0f }, { -595.0f, -616.0f, 0.0f }, { -583.0f, -606.0f, 0.0f } }, 45.0f, 1 },
+    };
+    static DWORD look_t, in_t, said; static float open; static int k; int i, a;
+    for (i = 0; i < (int)(sizeof D / sizeof D[0]); i++) if (D[i].part == g_h2_ng_bsp && strstr(s_mem_map, D[i].map)) break;
+    if (i == (int)(sizeof D / sizeof D[0]) || dist2d(me, D[i].door) > D[i].r || fabsf(me.z - D[i].door.z) > 4.0f) { in_t = 0; return 0; }
+    if (now - look_t > 500) { look_t = now; open = door_at(D[i].door); }
+    if (D[i].stays) { static DWORD shut_t; if (open < 0.9f) shut_t = now; if (now - shut_t > 7000) {
+            /* the way is open: past the two Hunters and on, nobody asks for them dead (2026-12-28: clubbed twice between them) */
+            static DWORD ran = 1;
+            in_t = 0;
+            if (ran != s_life_t && !s_push_t && now - s_life_t > 1500 && me.x < D[i].door.x && dist2d(me, D[i].door) < 25.0f && save_find(me, &s_push_at)) { ran = s_life_t; s_push_t = now; s_push_d = dist3d(me, s_push_at); s_push_hard = 1; bot_log("[BOT] story: the door is open: past them and on, to %.1f %.1f\n", s_push_at.x, s_push_at.y); }
+            return 0; } }
+    if (open < 0) { if (in_t) bot_log("[BOT] story: the door at %.1f %.1f is gone: on\n", D[i].door.x, D[i].door.y); in_t = 0; return 0; }
+    if (fighting || !in_t || now - s_visible_t < 1500) in_t = now;
+    k = now - in_t < 30000 ? 0 : (int)((now - in_t) / 8000) % 4;
+    if ((a = ng_near(D[i].look[k], 2.0f, 1.0f)) < 0) return 0;
+    *g = ng_v(a);
+    if (dist2d(me, *g) < 1.0f) *g = me;
+    if (now - said > 10000) { said = now; bot_log("[BOT] story: keeping off the door at %.1f %.1f until it is blown in, at place %d\n", D[i].door.x, D[i].door.y, k + 1); }
+    return 1;
+}
 static int story_goal(V3 me, int fighting, DWORD now, V3 *g)
 {
     static char map[64];
@@ -2197,6 +2869,16 @@ static int story_goal(V3 me, int fighting, DWORD now, V3 *g)
         }
     }
     if (s_cross_0 && now - s_cross_t < 20000) { prog_t = now; *g = s_ng_cross[s_cross_k].to; return 1; }
+    /* on Cairo's swinging gun ramp with no crossing under way (a fight drew him along its middle, 2026-12-28: two minutes against the
+     * platform's front): over to its right side, the only one that leads up, and on */
+    if (g_h2_ng_bsp == 3 && !s_cross_0 && me.y > -28.0f && me.y < -8.0f && me.x > -4.5f && me.x < 5.0f && me.z < -4.4f && me.z > -9.5f && now - s_visible_t > 1500 && strstr(s_mem_map, "01b_spacestation")) {
+        static DWORD said;
+        prog_t = now; walk = -1;
+        if (now - said > 5000) { said = now; bot_log("[BOT] story: on the gun's ramp at %.1f %.1f %.1f: to its right side\n", me.x, me.y, me.z); }
+        if (me.x > 2.5f) { s_cross_k = 0; s_cross_0 = s_cross_t = now; s_ngr_n = 0; *g = s_ng_cross[0].to; return 1; }
+        s_sw_walk = *g = v3(3.3f, me.y > -23.5f ? -24.0f : me.y, me.z); s_sw_walk_t = now;
+        return 1;
+    }
     if (flown != g_h2_ng_gen && g_h2_ng_full == g_h2_ng_gen) {     /* places in the air (fliers): floor well below them, none at their height */
         flown = g_h2_ng_gen;
         for (i = 0; i < s_st_n; i++) {
@@ -2208,15 +2890,23 @@ static int story_goal(V3 me, int fighting, DWORD now, V3 *g)
             if (below > 0) { s_st[i].done = 1; if (i == cur) node = -1; bot_log("[BOT] story: %s is %.1f up in the air: left out\n", s_st[i].nm, below); }
         }
     }
+    if (g_h2_ng_bsp == 2 && drive_on() && now - s_st_riding < 1000) {      /* Outskirts' last tunnel, mounted: straight for its end, not from squad to squad */
+        for (i = 0; i < s_st_n; i++) if (s_st[i].g < s_st_groups - 1 && !s_st[i].done) { s_st[i].done = 1; if (i == cur) node = -1; }
+    }
     if (s_st_skip) { s_st_skip = 0; node = -1; }
     if (foes_end() && s_got_t && now - s_got_t < 45000 && !(s_life_t > s_got_t) && now - s_visible_t < 7000 && dist3d(me, s_got_at) < 24.0f && (i = ng_near(s_got_at, 1.5f, 1.0f)) >= 0) { s_push_t = 0; *g = ng_v(i); return 1; }
+    if (first_room(me, fighting, now, g)) { prog_t = now; walk = -1; return 1; }
+    if (hangar_hold(me, now, g)) { prog_t = now; walk = -1; return 1; }
+    if (blown_door(me, fighting, now, g)) { prog_t = now; walk = -1; return 1; }
     if (call_step(me, fighting, now, g)) return 1;
+    if (strstr(s_mem_map, "08b_") && den_step(me, fighting, now, g)) { prog_t = now; walk = node = -1; return 1; }
     if (journey_ends(me, now, g) || journey_step(me, now, g)) { prog_t = now; walk = node = -1; s_push_t = 0; return 1; }
     if (fore_step(me, fighting, now, g) || tram_step(me, now, g) || drop_step(me, fighting, now, g) || jail_step(me, fighting, now, g)) return 1;
-    if ((flood_drive() && (key_step(me, now, g) || trapped_step(me, fighting, now, g) || ledge_step(me, now, g))) || (strstr(s_mem_map, "06a_sentinelwalls") && landing_step(me, fighting, now, g)) || piston_step(me, fighting, now, g) || plug_step(me, fighting, now, g) || elev_step(me, now, g) || gondola_step(me, fighting, now, g)) { prog_t = now; walk = -1; return 1; }
+    if ((flood_drive() && (key_step(me, now, g) || trapped_step(me, fighting, now, g) || ledge_step(me, now, g))) || quiet_step(me, now, g) || den_step(me, fighting, now, g) || (strstr(s_mem_map, "06a_sentinelwalls") && landing_step(me, fighting, now, g)) || piston_step(me, fighting, now, g) || plug_step(me, fighting, now, g) || elev_step(me, now, g) || gondola_step(me, fighting, now, g)) { prog_t = now; walk = -1; return 1; }
     if (tank_road(me, fighting, now, g)) { prog_t = now; walk = -1; return 1; }
     if (temple_run(me, now, g)) { prog_t = now; walk = -1; return 1; }
-    if (!s_cross_0 && (!fighting || now - s_visible_t > 4000) && story_step(me, now, g)) { prog_t = now; walk = -1; return 1; }
+    bunker_run(me, now);
+    if (!s_cross_0 && (!fighting || now - s_visible_t > 4000 || now - s_bunk_t < 5000) && story_step(me, now, g)) { prog_t = now; walk = -1; return 1; }
     if (!s_cross_0 && save_push(me, now)) { prog_t = now; *g = s_push_at; return 1; }
     if (!s_cross_0 && run_hold(me, now, g)) { prog_t = now; walk = -1; return 1; }
     if (!s_cross_0 && story_arm(me, now, g)) { prog_t = now; return 1; }
@@ -2227,6 +2917,8 @@ static int story_goal(V3 me, int fighting, DWORD now, V3 *g)
         see_t = now; story_see(me);
         if (flood_drive() && me.z < -150.0f)      /* left behind on the way east */
             for (i = 0; i < s_st_n; i++) if (!s_st[i].done && s_st[i].at.z < -150.0f && s_st[i].at.x < me.x - 12.0f) { s_st[i].done = 1; if (i == cur) node = -1; }
+        if (strstr(s_mem_map, "06a_sentinelwalls") && me.x > -262.0f && me.z < 7.2f)      /* Sacred Icon: carried over the chasm by the plug: what is left at the other end stays there (walked back into the chasm, 2026-12-29) */
+            for (i = 0; i < s_st_n; i++) if (!s_st[i].done && s_st[i].at.x < -330.0f) { s_st[i].done = 1; if (i == cur) node = -1; }
         for (i = 0; i < s_st_n; i++)
             if (!s_st[i].done && st_here(i) && dist2d(me, s_st[i].at) < (s_st[i].cross ? 0.9f : now - s_st_riding < 500 ? 11.0f : 3.0f) && fabsf(me.z - s_st[i].at.z) < (now - s_st_riding < 500 ? 2.5f : 1.0f) && (s_st[i].g == s_st_g || (i == cur && kind == 0) ||
                  (s_st[i].g == s_st_g + 1 && !s_st[i].cross && strstr(s_st[i].nm, "_cov")))) {      /* where the next group's enemies start: on from there, not back for what is left */
@@ -2282,10 +2974,12 @@ static int story_goal(V3 me, int fighting, DWORD now, V3 *g)
     } else if (kind == 1 && node >= 0 && now - pick_t > 5000) node = -1;      /* the way may be open now */
     if (node < 0) {
         int was = cur, wkind = kind;
+        static int scan_gen = -1; static DWORD scan_t;
         a = ng_near(me, 1.5f, 0.7f);
         if (a < 0) a = ng_near(me, 2.5f, 2.5f);
         if (a < 0) return 0;
         reach_n = story_flood(a);
+        if (scan_gen != g_h2_ng_gen) { scan_gen = g_h2_ng_gen; scan_t = now; }
         for (;;) {      /* nothing left of this group that can be reached, and a later one has some: on to that one (a door shut
                          * behind it, or another part of the level) */
             int k, p, here = 0, later = s_st_groups;
@@ -2312,6 +3006,7 @@ static int story_goal(V3 me, int fighting, DWORD now, V3 *g)
                 }
                 if (dl < dh - 10.0f) later = s_st_g + 1;
             }
+            if (g_h2_ng_full != g_h2_ng_gen && now - scan_t < 60000) break;      /* the floor of this part is still being looked at: nothing is out of reach yet (Delta Halo: 4 s after the grotto's way out it gave up the tower and went back into the cave, 2026-12-28) */
             if (here || later >= s_st_groups || later > s_st_g + (cliffs_in() ? 1 : 4)) break;      /* not to the far end of the list for the one place in reach (The Arbiter's chasers) */
             s_st_g = later;
             bot_log("[BOT] story: nothing more in reach here: on to group %d of %d\n", s_st_g + 1, s_st_groups);
@@ -2392,7 +3087,7 @@ static int story_goal(V3 me, int fighting, DWORD now, V3 *g)
         }
         if (node < 0) return 0;
         pick_t = now;
-        if (foes_end() && (kind == 1 || kind == 2) && g_h2_ng_full != g_h2_ng_gen && dist3d(me, ng_v(node)) > 8.0f) {      /* a new part of the level, its floor not known yet: wait for it, not back into the last part (which starts it over: the Mausoleum) */
+        if ((foes_end() || (!fighting && now - scan_t < 45000)) && (kind == 1 || kind == 2) && g_h2_ng_full != g_h2_ng_gen && dist3d(me, ng_v(node)) > 8.0f) {      /* a new part of the level, its floor not known yet: wait for it, not back into the last part (which starts it over: the Mausoleum) */
             static DWORD said_w;
 #if BOT_PAD == 0
             s_ng_hurry = now;
@@ -2419,11 +3114,13 @@ static int story_goal(V3 me, int fighting, DWORD now, V3 *g)
     if (walk >= 0) { *g = prog_v(walk); return 1; }
     {   /* no way on yet and a fight about: they come to it; it holds where that began instead of walking down to them */
         static V3 hold;
-        static DWORD seen_t;
+        static DWORD seen_t, hold_t; static int part = -1;
+        if (part != g_h2_ng_bsp) { part = g_h2_ng_bsp; seen_t = 0; }
         if (now - s_visible_t < 12000) {
-            if (now - seen_t > 12000 || dist3d(hold, me) > 25.0f) hold = me;
+            if (now - seen_t > 12000 || dist3d(hold, me) > 25.0f) { hold = me; hold_t = now; }
             seen_t = now;
-            if (kind == 1 && now >= s_solo_in && dist3d(hold, me) < 25.0f) { prog_t = now; *g = hold; return 1; }
+            if (kind == 1 && !(drive_on() && now - s_st_riding < 1000) && now >= s_solo_in && dist3d(hold, me) < 25.0f && (s_near_n > 1 || now - hold_t < 10000))      /* the last one may never come (a Ranger in the air, Cairo's docks) */
+                { prog_t = now; *g = hold; return 1; }
         }
     }
     *g = ng_v(node);

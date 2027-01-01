@@ -1435,6 +1435,14 @@ patch(p63, "loc_00404B80: ;\n    ecx = MEM32(edx);\n",
 patch(p63, "#include <math.h>\n", "#include <math.h>\n\nvoid xbox_Nv2aFenceWait(uint32_t word_va, uint32_t newest, uint32_t behind);\n",
       "void xbox_Nv2aFenceWait(")
 
+# 75. D3D's KickOff reads the pushbuffer's position, waits for the PFB flush, then publishes it. Two threads that kick at once
+#     could publish the older position last (crash 2027-01-01, a second after going back to a checkpoint): one step instead.
+p75 = find("void sub_00404D10(void)\n{")
+patch(p75, "    esi = esi & 0xFFFFFFF;\n    _fa = (uint32_t)(esi) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* and result */\n    MEM32(eax + 0x40) = esi;\n", "    esi = xbox_Nv2aKick(edx);   /* hand hook: patch 75 */\n", "esi = xbox_Nv2aKick(edx);")
+p75 = find("void sub_00404DC0(void)\n{")
+patch(p75, "    edx = edx & 0xFFFFFFF;\n    _fa = (uint32_t)(edx) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* and result */\n    MEM32(eax + 0x40) = edx;\n", "    edx = xbox_Nv2aKick(esi);   /* hand hook: patch 75 */\n", "edx = xbox_Nv2aKick(esi);")
+patch(p75, "#include <math.h>\n", "#include <math.h>\n\nuint32_t xbox_Nv2aKick(uint32_t device_va);\n", "uint32_t xbox_Nv2aKick(uint32_t device_va);")
+
 # 64. Letters written into the glyph cache are counted. sub_0001F470 draws one character and calls sub_0001F5A0 when it is
 #     not in the 256x256 glyph cache yet. The renderer compared that whole 128 KB texture for every letter drawn (13 MB of
 #     memory a frame for a line of text); now once a frame, and again after h2_glyph_written() (src/h2_buttons.c).
@@ -1602,3 +1610,51 @@ else:
     if body.count("ecx = ecx | 0x80000000u;") != 1: sys.exit(f"{p.name}: patch 69: anchor not found")
     p.write_text(s[:a] + body.replace("ecx = ecx | 0x80000000u;", "ecx = ecx | 0x80080000u;   /* patch 69 */") + s[b:], encoding="utf-8")
     print(f"{p.name}: patched (patch 69)")
+
+# 70. No aim assist for the mouse (issue #93, src/h2_aim_assist.c): after sub_001AD4F0 has found the target near the crosshair
+#     the strength of the view's pull and the scores that bend shots go to nothing while the first player aims with the
+#     mouse. sub_0013C40A and sub_0013DC44 read the scores for the HUD, which keeps the real ones (red crosshair, lock).
+def aim(func, *edits):
+    p = find(f"void sub_{func}(void)\n{{")
+    s = p.read_text(encoding="utf-8")
+    a = s.index(f"void sub_{func}(void)\n{{"); b = s.index("\n}\n", a); body = s[a:b]
+    if "h2_aim_" in body:
+        print(f"{p.name}: already patched (patch 70, {func})"); return
+    for old, new, count in edits:
+        if body.count(old) != count: sys.exit(f"{p.name}: patch 70: {func}: anchor found {body.count(old)} times: {old!r}")
+        body = body.replace(old, new)
+    s = s[:a] + body + s[b:]
+    if "/* hand hook: patch 70 " not in s:
+        if s.count("#include <math.h>\n") != 1: sys.exit(f"{p.name}: patch 70: no place for the declarations")
+        s = s.replace("#include <math.h>\n", "#include <math.h>\n\n/* hand hook: patch 70 (src/h2_aim_assist.c) */\n"
+                      "void h2_aim_unit(uint32_t index);\nvoid h2_aim_bend(uint32_t aim);\nvoid h2_aim_found(uint32_t user, uint32_t target, uint32_t turn);\n"
+                      "float h2_aim_shown(uint32_t unit, int hand);\n")
+    p.write_text(s, encoding="utf-8"); print(f"{p.name}: patched (patch 70, {func})")
+aim("001AD4F0", ("loc_001AD587: ;\n", "loc_001AD587: ;\n    h2_aim_unit(ebp);\n", 1))
+aim("001889D0", ("loc_00188F96: ;\n", "loc_00188F96: ;\n    h2_aim_found(MEM32(esp + 0xF4), ebx, esp + 0x38);\n", 1))
+aim("00109220", ("loc_00109944: ;\n", "loc_00109944: ;\n    h2_aim_bend(ebx);\n", 1),
+    ("loc_0010995B: ;\n", "loc_0010995B: ;\n    h2_aim_bend(0);\n", 1))
+aim("0013C40A",
+    ("    ecx = MEM32(eax + 0x1E4);\n    MEM32(ebx + 0x20) = ecx;\n    ecx = MEM32(eax + 0x1E8);\n    MEM32(ebx + 0x24) = ecx;\n",
+     "    MEMF(ebx + 0x20) = h2_aim_shown(eax, 0);\n    MEMF(ebx + 0x24) = h2_aim_shown(eax, 1);\n", 1))
+aim("0013DC44", ("    xmm0 = XMM_SCALAR(MEMF(esi + 0x1C)); /* movss */\n",
+                 "    xmm0 = XMM_SCALAR(h2_aim_shown(esi - 0x1C8u, 0)); /* movss */\n", 2))
+
+# 72. Weapons a dedicated server bans (issue #95, src/h2_server.c): sub_0015D060 swaps each weapon the map places by the game
+#     type's weapon set (ecx: its number in the game's weapon list, -1 none). A banned one
+#     becomes another weapon, or none.
+p72 = find("void sub_0015D060(void)\n{")
+patch(p72, "loc_0015D22C: ;\n", "loc_0015D22C: ;\n    ecx = h2_server_weapon_place(ecx);   /* hand hook: patch 72 */\n",
+      "h2_server_weapon_place(ecx)")
+patch(p72, "#include <math.h>\n", "#include <math.h>\n\nuint32_t h2_server_weapon_place(uint32_t i);\n", "uint32_t h2_server_weapon_place(uint32_t i);")
+
+# 74. Even teams on a dedicated server ([server] even_teams, src/h2_server.c): the host works out each player's team from the
+#     one that player asks for (sub_00066DE0; ebp + 8: the session, ebx: the player).
+p74 = find("void sub_00066DE0(void)\n{")
+patch(p74, "loc_00066FE4: ;\n    SET_LO8(eax, MEM8(ebx + 0x7C));\n",
+      "loc_00066FE4: ;\n    SET_LO8(eax, h2_server_team(MEM32(ebp + 8), ebx, MEM8(ebx + 0x7C)));   /* hand hook: patch 74 */\n",
+      "h2_server_team(MEM32(ebp + 8), ebx, MEM8(ebx + 0x7C))")
+patch(p74, "loc_0006706C: ;\n    SET_LO8(ecx, MEM8(ebx + 0x10C));\n",
+      "loc_0006706C: ;\n    SET_LO8(ecx, h2_server_team(MEM32(ebp + 8), ebx, MEM8(ebx + 0x10C)));   /* hand hook: patch 74 */\n",
+      "h2_server_team(MEM32(ebp + 8), ebx, MEM8(ebx + 0x10C))")
+patch(p74, "#include <math.h>\n", "#include <math.h>\n\nuint32_t h2_server_team(uint32_t s, uint32_t p, uint32_t team);\n", "uint32_t h2_server_team(uint32_t s, uint32_t p, uint32_t team);")

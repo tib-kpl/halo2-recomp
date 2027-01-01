@@ -89,6 +89,12 @@ static void cmd_status(Sb *o)
     sb_f(o, "start delay %d s, countdown %d s, server's own player: %s\n", s_start_delay, s_countdown,
          s_bots >= 4 ? "bot (bots 4)" : s_host_default);
     sb_f(o, "bots on this PC: %u in the lobby now, setting %d, bot limit %d players\n", local_players() - 1, s_bots, s_bot_limit);
+    {
+        const char *shared = h2_bot_difficulty_file();
+        char diff[64];
+        h2_bot_difficulty_text(g_h2_bot_difficulty, diff, sizeof diff);
+        sb_f(o, "bot difficulty: %s%s%s%s\n", diff, shared ? " (shared: " : "", shared ? shared : "", shared ? ")" : "");
+    }
     if (s_cur_screen == 231) {
         uint32_t pool = MEM32(0x4F54F4), sbd = MEM32(0x52D898);
         if (pool && MEM32(pool + 0x44)) {
@@ -125,7 +131,8 @@ static void cmd_help(Sb *o)
         "  goto <n>            play entry n (now in the lobby, else after this match)\n"
         "  skip                play the next entry (now in the lobby, else after this match)\n"
         "  set <name> <value>  min_players, start_delay, countdown, host, bots (0-4), bot_limit (2-16), shuffle (on/off), vote (0-60),\n"
-        "                      vote_from (playlist, any, or game types: Slayer, Team Slayer)\n"
+        "                      even_teams (on/off), vote_from (playlist, any, teams, or game types), bot_difficulty (auto, easy,\n"
+        "                      normal, heroic, legendary, mythic, mixed, or levels with commas between)\n"
         "  devices             the devices signed in to the web page\n"
         "  signout <n>         sign device n out (signout all: every device)\n"
         "  reload              read " SRV_INI_TXT " again (playlist and settings)\n"
@@ -250,10 +257,10 @@ static void cmd_run(char *line, Sb *o)
         return;
     }
     if (!strcmp(cmd, "set")) {
-        static const char *names[] = { "min_players", "start_delay", "countdown", "host", "bots", "name", "bot1", "bot2", "bot3", "bot_limit", "shuffle", "vote", "vote_from" };
+        static const char *names[] = { "min_players", "start_delay", "countdown", "host", "bots", "name", "bot1", "bot2", "bot3", "bot_limit", "shuffle", "vote", "vote_from", "bot_difficulty", "even_teams" };
         int k = -1, v;
-        if (a1) { if (cmd_num(a1) >= 1 && cmd_num(a1) <= 13) k = cmd_num(a1) - 1;
-                  else for (i = 0; i < 13; i++) if (!_stricmp(a1, names[i])) k = i; }
+        if (a1) { if (cmd_num(a1) >= 1 && cmd_num(a1) <= 15) k = cmd_num(a1) - 1;
+                  else for (i = 0; i < 15; i++) if (!_stricmp(a1, names[i])) k = i; }
         if (k < 0) {
             sb_f(o, "  1  min_players   %-10d  players needed besides the server (1-15)\n", s_min_players);
             sb_f(o, "  2  start_delay   %-10d  seconds to wait once enough have joined (0-600)\n", s_start_delay);
@@ -274,16 +281,50 @@ static void cmd_run(char *line, Sb *o)
                 sb_f(o, " 10  bot_limit     %-10d  bots never fill the lobby past this many players: they leave to make room (2-16)\n", s_bot_limit);
                 sb_f(o, " 11  shuffle       %-10s  the playlist in a random order, every entry once before a new order (on or off)\n", s_shuffle ? "on" : "off");
                 sb_f(o, " 12  vote          %-10d  after a match the players vote between three maps for this many seconds (5-60, 0: off)\n", s_vote_secs);
-                sb_f(o, " 13  vote_from     %-10s  what the vote offers: playlist, any (any map, any game type) or game types (any map)\n", s_vote_from);
+                sb_f(o, " 13  vote_from     %-10s  what the vote offers: playlist, any (any map, any game type), teams (any team game type) or game types\n", s_vote_from);
+                {
+                    char diff[64];
+                    h2_bot_difficulty_text(g_h2_bot_difficulty, diff, sizeof diff);
+                    sb_f(o, " 14  bot_difficulty %-9s  the bots' level: auto (learned), easy, normal, heroic, legendary, mythic, mixed or a list\n", diff);
+                }
+                sb_f(o, " 15  even_teams    %-10s  team games: who joins goes to the smaller team, evened out in the lobby (on or off)\n", s_even_teams ? "on" : "off");
             }
             cmd_ask(o, "set ", "Change which setting? (number or name, Enter to cancel)");
             return;
         }
         if (!a2) {
-            char pre[48], q[96];
+            char pre[48], q[128];
             snprintf(pre, sizeof pre, "set %s ", names[k]);
-            snprintf(q, sizeof q, k == 3 ? "New value for %s? (spectator or bot)" : k == 4 ? "New value for %s? (0-4)" : k == 9 ? "New value for %s? (2-16)" : k == 10 ? "New value for %s? (on or off)" : k == 11 ? "New value for %s? (5-60 seconds, 0: off)" : k == 12 ? "New value for %s? (playlist, any, or game types with commas between)" : "New value for %s?", names[k]);
+            snprintf(q, sizeof q, k == 13 ? "New value for %s? (auto, easy, normal, heroic, legendary, mythic, mixed, or a list)" : k == 3 ? "New value for %s? (spectator or bot)" : k == 4 ? "New value for %s? (0-4)" : k == 9 ? "New value for %s? (2-16)" : k == 10 ? "New value for %s? (on or off)" : k == 11 ? "New value for %s? (5-60 seconds, 0: off)" : k == 12 ? "New value for %s? (playlist, any, or game types with commas between)" : "New value for %s?", names[k]);
             cmd_ask(o, pre, q);
+            return;
+        }
+        if (k == 13) {
+            const char *err;
+            char diff[64], *last = strrchr(a2, ' ');
+            int yes = last && (!_stricmp(last + 1, "y") || !_stricmp(last + 1, "yes"));
+            int no = last && (!_stricmp(last + 1, "n") || !_stricmp(last + 1, "no"));
+            if (no) { sb_s(o, "Left on auto.\n"); return; }
+            if (yes) *last = 0;
+            if (!g_h2_bot_difficulty && h2_bot_difficulty_parse(a2) && !yes) {     /* off auto: only after a yes */
+                char pre[128];
+                snprintf(pre, sizeof pre, "set bot_difficulty %s ", a2);
+                sb_s(o, SRV_DIFF_NOTE "\n");
+                cmd_ask(o, pre, "Use this level? (y/n)");
+                return;
+            }
+            err = srv_set_bot_difficulty(a2, "console");
+            if (err) { sb_f(o, "Not saved: %s.\n", err); return; }
+            h2_bot_difficulty_text(g_h2_bot_difficulty, diff, sizeof diff);
+            sb_f(o, "Saved: bot difficulty %s. The bots in a match draw their level again now.%s\n", diff,
+                 h2_bot_difficulty_file() ? " Shared with the game and the other servers on this PC." : "");
+            return;
+        }
+        if (k == 14) {
+            v = !_stricmp(a2, "on") || !strcmp(a2, "1") ? 1 : !_stricmp(a2, "off") || !strcmp(a2, "0") ? 0 : -1;
+            if (v < 0) { sb_s(o, "even_teams is on or off.\n"); return; }
+            srv_set_even(v, "console");
+            sb_f(o, "Saved: even teams %s.\n", s_even_teams ? "on" : "off");
             return;
         }
         if (k == 10) {
@@ -296,7 +337,8 @@ static void cmd_run(char *line, Sb *o)
         if (k == 12) {
             srv_set_vote(s_vote_secs, a2, "console");
             sb_f(o, "Saved: the vote offers %s.\n", !_stricmp(s_vote_from, "playlist") ? "entries of the playlist"
-                 : !_stricmp(s_vote_from, "any") ? "any map with any game type" : s_vote_from);
+                 : !_stricmp(s_vote_from, "any") ? "any map with any game type"
+                 : !_stricmp(s_vote_from, "teams") ? "any map with any team game type" : s_vote_from);
             return;
         }
         if (k == 11) {

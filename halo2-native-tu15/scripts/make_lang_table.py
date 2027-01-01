@@ -17,7 +17,7 @@ LANGS = ['ja', 'de', 'fr', 'es', 'it', 'ko', 'zh']   # h2_lang.h's order after E
 SOURCES = ['src/main.c', 'src/h2_maps.c', 'src/overlay.c', 'src/settings_table.h', 'src/settings_ui.c', 'src/halo_ui.c', 'src/keybinds.c', 'native/config/config.c', 'native/config/extras.c', 'native/config/voices.c', 'installer/halo2_voices.c',
            'linux-game/linux_menu.c', 'android/app/java/org/halo2recomp/game/MainActivity.java',
            'android/app/java/org/halo2recomp/game/SettingsMenu.java', 'android/app/java/org/halo2recomp/game/TouchEditor.java',
-           'android/app/java/org/halo2recomp/game/TouchPad.java']   # the Linux and Android menus
+           'android/app/java/org/halo2recomp/game/TouchPad.java', 'android/app/java/org/halo2recomp/game/ReportActivity.java']   # the Linux and Android menus
 FMT = re.compile(r'%[-+ 0#]*\d*(?:\.\d+)?(?:ll|l|h)?[diuxXsc%]')
 
 

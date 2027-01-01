@@ -23,14 +23,14 @@ Linux (including the Steam Deck) and Android, built on the xboxrecomp toolkit. T
 code is lifted to C, and a reimplemented Xbox kernel, NV2A GPU (Direct3D 11 on Windows, Vulkan
 on Linux and Android), APU and USB stack run it.
 
-**Version 1.2.8** is out, from
+**Version 1.2.9** is out, from
 [Releases](https://github.com/dalves408/halo2-recomp/releases/latest):
 
 | Platform | Download |
 | --- | --- |
-| Windows | `Halo2-Recomp-Setup-1.2.8.exe` (installer) or `Halo2-Recomp-v1.2.8-Windows-x64.zip` (unpack and play), or RecompLauncher / Decomp Buddy (badges above) |
-| Linux, Steam Deck | `Halo2-Recomp-1.2.8-x86_64.AppImage` ([below](#linux-and-steam-deck)) |
-| Android | `Halo2-Recomp-1.2.8-Android-arm64.apk` ([below](#android)) |
+| Windows | `Halo2-Recomp-Setup-1.2.9.exe` (installer) or `Halo2-Recomp-v1.2.9-Windows-x64.zip` (unpack and play), or RecompLauncher / Decomp Buddy (badges above) |
+| Linux, Steam Deck | `Halo2-Recomp-1.2.9-x86_64.AppImage` ([below](#linux-and-steam-deck)) |
+| Android | `Halo2-Recomp-1.2.9-Android-arm64.apk` ([below](#android)) |
 | Dedicated server | Windows: `h2server.exe` in the game; Linux and Raspberry Pi AppImages, Docker and Unraid ([below](#dedicated-server)) |
 
 The optional
@@ -95,7 +95,7 @@ difference between the disc's executables and the update's.
 
 ## Linux and Steam Deck
 
-`Halo2-Recomp-1.2.8-x86_64.AppImage` is Setup and the game in one file (64-bit Linux with
+`Halo2-Recomp-1.2.9-x86_64.AppImage` is Setup and the game in one file (64-bit Linux with
 Vulkan; from 1.2.2). Make it executable (`chmod +x`, or Properties > Permissions) and start it.
 
 - **Setup window:** it sets the game up from your Halo 2 disc image (and the Map Pack disc image,
@@ -127,7 +127,7 @@ Vulkan; from 1.2.2). Make it executable (`chmod +x`, or Properties > Permissions
 
 ## Android
 
-`Halo2-Recomp-1.2.8-Android-arm64.apk`, for 64-bit Android with Vulkan (from 1.2.2). A controller
+`Halo2-Recomp-1.2.9-Android-arm64.apk`, for 64-bit Android with Vulkan (from 1.2.2). A controller
 is recommended; on-screen touch controls are there too (a Fire button, or double tap as a setting).
 
 - **First start:** choose your Halo 2 disc image, and the Map Pack disc image if you have it (put
@@ -211,6 +211,10 @@ Click **Report a problem** in `config.exe`. It opens:
 
 Describe what happened and drag the log onto the issue (GitHub needs a free account).
 
+On Android (from 1.2.9), choose **Report a problem** on the menu's Game page. If the game does not start,
+hold your finger on the app's icon instead. It saves one ZIP in Downloads with the newest logs, why the app
+closed, the settings and the device. Network addresses are hidden, and nothing is sent until you share it.
+
 The game writes one log per run, keeping the last three and stopping routine lines at
 20 MB. The log contains:
 
@@ -255,9 +259,11 @@ Requirements: Visual Studio 2022 with the C++ x64 tools and "C++ Clang tools for
    halo2-native-tu15\analysis\run-pipeline.ps1
    halo2-native-tu15\analysis\run-lift.ps1
    python halo2-native-tu15\analysis\apply-gen-patches.py
+   python halo2-native-tu15\analysis\recover-functions.py 0023E5A2:514 00331F68:2 00412A20:268
    ```
-   This writes the generated C to `halo2-native-tu15\src\recomp\gen\` and reapplies the
-   hand edits to it.
+   This writes the generated C to `halo2-native-tu15\src\recomp\gen\`, reapplies the
+   hand edits to it, and adds three functions the analysis does not find. Without the last
+   step the game's `fmod(0, y)` goes wrong and the log fills with `Failed to resolve VA`.
 3. **Lift the content downloader** (`downloader.xbe`, the disc's Xbox Live content
    installer). Copy `halo2-native-tu15\game\downloader.xbe` to
    `halo2-native-tu15\analysis-downloader\downloader.xbe`, then run:
@@ -336,6 +342,8 @@ Turn on **Mouse aim** in the F1 menu, or in `config.exe` (CONTROLS).
     while you aim.
   - Relative and absolute mouse input both work (absolute: remote desktop, KVMs,
     tablets).
+  - No aim assist with the mouse: nothing pulls the view, and shots go where the crosshair
+    points. Homing, lock-on and the sword's lunge still work. A controller keeps its aim assist.
 - **Menus:** outside play (intros, menus, cutscenes, pause), left click is Start and
   right click is B.
 - **In play:** the mouse buttons and the wheel are bindings in the key map. Rebind them
@@ -359,7 +367,13 @@ Turn on **Mouse aim** in the F1 menu, or in `config.exe` (CONTROLS).
 ## Widescreen
 
 True widescreen, 16:9 by default. Change it in F1 or Config.exe: Off (4:3), Auto (the
-monitor's shape), 16:9 or 16:10. It takes effect at the next start.
+monitor's shape), 16:9, 16:10 or 21:9. It takes effect at the next start. Linux and Android fill
+the display by default; Android has the setting too from 1.2.9 (**Widescreen** on the menu's Display page).
+
+**Borders** (from 1.2.9, on by default): when the picture's shape is not the screen's, such as 4:3 on a 16:9 screen, a
+border fills the space that would be black. The game makes a `borders` folder where it is installed (Android: in the
+game's own files folder); put your own picture there to use it instead: `4x3.png`, `16x9.png`, `16x10.png`,
+`21x9.png`, or `border.png` for any shape. `borders/README.txt` has the sizes.
 
 - **3D view:** wider (Hor+), with more at the sides and the same vertical view. The
   projection's aspect is multiplied in the game's own camera code (a hand patch on the
@@ -470,6 +484,19 @@ every map including the Map Pack), local or over System Link.
 - They get harder as you beat them: each bot has a skill level that rises while human players
   out-score it (faster reactions and turns, more strafing and grenades, better aim with
   precision weapons) and eases back when it is far ahead.
+- **Difficulty**: **Bot difficulty** in the F1 menu (GAMEPLAY) sets the level for the bots you add
+  with Y: Auto (the default, the learning level above), Easy, Normal, Heroic, Legendary (the hardest
+  fair level), Mythic (faster reactions and turns than a person) or Mixed (each bot draws one of
+  Easy to Mythic). Bots in a match draw their level again at once.
+- On anything but Auto the bots **stop learning to fight**: their skill, weapon records, melee and
+  team tactics stay as they were until you go back to Auto, and nothing learned is lost. They still
+  learn maps and routes. The menus and the server ask before leaving Auto.
+- On a server it is `bot_difficulty` in `[server]` (`auto`, `easy` ... `mythic`, `mixed`, or a list
+  such as `heroic,legendary,mythic`, from which each bot draws its level at every match start),
+  `set bot_difficulty` in its console, or Bot difficulty on its web page.
+- `H2_BOT_DIFFICULTY_FILE` names a file (one line, such as `mixed`) through which the game and
+  the servers on one PC share the setting: whichever of them changes it, the others take it
+  within a second.
 - They drive, fly and man turrets, and choose weapons by how they have done with them.
 - From 1.2.5 they play as a team and go for the objective: flags, bombs, hills, the ball and territories.
 - Names come from `data\bot_names.txt` (one per line) or a built-in list.
@@ -504,8 +531,20 @@ playlist. Players join it from **System Link** like any game, including xemu, Xb
   `min_players`, `start_delay`, `countdown`, `shuffle`, `bots` (0-3 bots that fill the lobby
   and leave to make room, up to `bot_limit`) and a `[playlist]` of
   `<n>=<game type> | <map> [| score=N] [| time=M]` lines.
+- **More bots** than one copy's four: a second server with `join=1` in `[server]` is a player, not a
+  host. It joins the first System Link game listed with its bots (`bots=4`: its own player is one
+  too). The two can start in any order: it waits until a game is listed, and waits again when the
+  host goes away. Joined players start on red and a host evens out only its own bots, so
+  `join_team=blue` (or `red`) puts the joining server's players on that team in team games: a host
+  with `bots=3` and `host=spectator`, a joining server with four bots and `join_team=blue`, and one
+  person make 4v4.
 - **Map vote** (from 1.2.7): after a match the players choose the next map from three cards. `vote` is the
   seconds to vote (0 turns it off) and `vote_from` what is offered; both are on the web page too.
+- **Weapons:** `start_weapon`, `second_weapon`, `map_weapons` (the game's own weapon sets, such as No Sniping)
+  and `ban_weapons` (Rocket Launcher, Energy Sword) hold for the whole playlist; `start=`, `second=`, `weapons=`
+  and `ban=` in a playlist line hold for that map. Where the map would place a banned weapon lies the nearest
+  allowed one (`ban_replace`: a weapon's name for always that one, `none` for an empty spot), for every player,
+  real consoles too. All of it is on the web page.
 - A web page (`[web]` `port`, default 8080) shows the lobby and players, edits the playlist,
   kicks or bans players and restarts the server. With no password set yet, the first visit
   from your own network asks you to create one. A device signs in once and stays signed in.

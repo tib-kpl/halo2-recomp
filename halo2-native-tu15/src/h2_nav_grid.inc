@@ -10,9 +10,11 @@
 #define NG_OBJ 0x40      /* with t: an object stood in the way when it was scanned */
 typedef struct { int16_t x, y; float z; int next, e[9]; uint8_t t[9]; } NgNode;   /* e: neighbours by direction, -1 none; t: 0 walk, 1 drop, 2 jump up;
                                                                                     * the 9th: 3 a teleporter, 4 a lift */
+typedef struct { V3 a, b; int n; } NgDead;      /* multiplayer: hops and drops the map has and a bot could not do, all bots of this game, this map */
 static const int s_ng_dx[8] = { 1, 1, 0, -1, -1, -1, 0, 1 }, s_ng_dy[8] = { 0, 1, 1, 1, 0, -1, -1, -1 };
 #if BOT_PAD == 0
 NgNode *g_h2_ng;
+NgDead g_h2_ng_dead[24]; int g_h2_ng_dead_gen = -1;
 int g_h2_ng_h[NG_H], g_h2_ng_n, g_h2_ng_bsp = -1, g_h2_ng_gen, g_h2_ng_full = -1;     /* full: the gen whose scan is finished */
 volatile LONG g_h2_ng_ready, g_h2_ng_x;
 char g_h2_ng_map[64];
@@ -22,6 +24,7 @@ volatile LONG g_h2_ng_on_want;     /* 1: asked for, 2: being scanned, 3: done */
 volatile LONG g_h2_ng_on_edge;     /* also from the floor there already on to it (a bridge that came out) */
 #else
 extern NgNode *g_h2_ng;
+extern NgDead g_h2_ng_dead[24]; extern int g_h2_ng_dead_gen;
 extern int g_h2_ng_h[NG_H], g_h2_ng_n, g_h2_ng_bsp, g_h2_ng_gen, g_h2_ng_full;
 extern volatile LONG g_h2_ng_ready, g_h2_ng_x;       /* x: teleporters and lifts on this map */
 extern char g_h2_ng_map[64];
@@ -31,6 +34,9 @@ extern volatile LONG g_h2_ng_on_want, g_h2_ng_on_edge;
 void h2_ng_scan(const char *map, DWORD now);
 static V3 ng_v(int i) { return v3(g_h2_ng[i].x * NG_G, g_h2_ng[i].y * NG_G, g_h2_ng[i].z); }
 static int ng_near(V3 p, float r, float dzmax);
+/* multiplayer: jumps on to a ledge 0.9 to 1.28 up were remembered as lifts and drew every route into dead ends (Lockout's lower pocket, 28 times stuck in
+ * 3 matches); the lowest real lift, Warlock's, goes up 1.4 */
+#define NG_LIFT_UP 1.32f
 static void ng_lift_file(char *out, size_t n) { char nm[96]; snprintf(nm, sizeof nm, "%s_lifts", g_h2_ng_map); mem_file(out, n, nm); }
 static unsigned ng_key(int x, int y) { return ((unsigned)x * 73856093u ^ (unsigned)y * 19349663u) & (NG_H - 1); }
 
@@ -109,6 +115,7 @@ static void ng_shut_doors(uint32_t d)
         if (j < n) continue;
         s_ng_shut[s_ng_shut_n++] = v3_at(e + 8);
     }
+    if (strstr(s_mem_map, "05b_deltatowers") && s_ng_shut_n < 64) s_ng_shut[s_ng_shut_n++] = v3(-8.9f, 152.0f, 19.6f);      /* temple_retreat_exit: opens only when the Prophet is dead (three minutes against it, 2026-12-29) */
     bot_log("[BOT] floor map: %d doors that never open\n", s_ng_shut_n);
 }
 static float g_h2_ng_on_r = 14.0f;      /* how far from its middle a machine's floor is scanned */
@@ -187,7 +194,7 @@ static void ng_extras(uint32_t d)
         if (!(f = fopen(path, "r"))) continue;
         while (fgets(line, sizeof line, f)) {
             V3 a, b;
-            if (sscanf(line, "lift %f %f %f %f %f %f", &a.x, &a.y, &a.z, &b.x, &b.y, &b.z) == 6) { ng_extra(a, b, 4); li++; }
+            if (sscanf(line, "lift %f %f %f %f %f %f", &a.x, &a.y, &a.z, &b.x, &b.y, &b.z) == 6 && (s_solo || b.z - a.z > NG_LIFT_UP)) { ng_extra(a, b, 4); li++; }
         }
         fclose(f);
     }
@@ -310,6 +317,7 @@ void h2_ng_scan(const char *map, DWORD now)
     InterlockedExchange(&g_h2_ng_ready, 1);
     g_h2_ng_full = g_h2_ng_gen;
     if (s_solo && g_h2_ng_on_want != 3 && !strstr(map, "04b_")) ng_keep_write(map);
+    if (s_solo && g_h2_ng_on_want != 3 && strstr(map, "04b_")) ng_keep_write("look04b");      /* only to look at (tools\\gmap.py): this level's floors move, never read back */
     if (s_solo) bot_log("[BOT] floor map: part %d of the level\n", g_h2_ng_bsp);
     bot_log("[BOT] floor map: %s: %d points, %u rays, %lu ms%s\n", map, g_h2_ng_n, s_ng_rays, (unsigned long)(now - t0),
             g_h2_ng_n >= NG_MAX ? " (FULL: the map is bigger)" : "");
@@ -327,6 +335,7 @@ static DWORD *s_ng_fshut; static int s_ng_shut_gen = -1;      /* campaign: when 
 static int s_ng_felt[NG_FELT], s_ng_felt_n, s_ng_felt_gen; static DWORD s_ng_felt_t;     /* floor points beside something that came to stand there */
 static struct { V3 at; DWORD until; } s_ng_block[12];      /* where it got stuck: round it for a while */
 static float *s_ng_g, *s_ng_key, *s_ng_pen;
+static float ng_dead_cost(int from, int to);
 static int *s_ng_from, *s_ng_heap;
 static uint8_t *s_ng_closed;
 #ifndef NAVMAP
@@ -363,6 +372,7 @@ static DWORD s_leap_t;      /* going off an edge on purpose */
  * whose door the level's script opens for a player within 4 of it and which goes down with the player in it */
 static const struct { const char *map; int part; V3 from, via, to; const char *before, *nm; } s_ng_cross[] = {
     { "01b_spacestation", 3, { 1.5f, -28.5f, -6.2f }, { 3.2f, -24.5f, -6.5f }, { 3.2f, -7.0f, -5.0f }, NULL, NULL },
+    { "01b_spacestation", 3, { 0.0f, -52.5f, -5.5f }, { 0.0f, -47.0f, -6.0f }, { -3.0f, -39.0f, -6.0f }, NULL, NULL },      /* over the big lift when it is down */
     { "01b_spacestation", 3, { -6.6f, -3.5f, -5.0f }, { -7.0f, -3.5f, -5.0f }, { -9.5f, -3.5f, -5.0f }, "gun", "gun_elevator" },
 };
 static DWORD s_cross_0, s_cross_t;     /* on such a way since; last step of it */
@@ -438,7 +448,7 @@ static int ng_cross(V3 me, DWORD now, V3 *wp)
         if (dist2d(me, last) < 0.2f && now - s_cross_t < 300 && now - jt > 900) { jt = now; s_jump_until = now + 250; }
         last = me; last_t = now;
     }
-    s_cross_t = s_leap_t = s_ng_follow_t = now; s_route_a = s_route_b = 0;
+    s_cross_t = s_leap_t = s_ng_follow_t = s_ng_drop_t = now; s_route_a = s_route_b = 0;
     return 1;
 }
 static DWORD s_slow_t;      /* at a hop down: half speed, or it sails over the ledge below */
@@ -468,6 +478,7 @@ static int ng_air(V3 me, V3 vel, DWORD now, V3 *to)
  * bridge: a Warthog led along a way for someone on foot hit every wreck, 9 times in 2 minutes) */
 static uint8_t *s_ng_clr;
 static int ng_wide_line(V3 a, V3 b, int need);
+static int ng_rim_line(V3 a, V3 b);
 static int s_ng_rim;      /* keep off the rims: over them is no floor */
 static int s_ng_wide;       /* the way asked for is a vehicle's */
 static void ng_clearance(DWORD now)
@@ -491,6 +502,51 @@ static void ng_clearance(DWORD now)
             if (b >= 0 && b < cnt && s_ng_clr[b] > s_ng_clr[a] + 1 && n < NG_MAX) { s_ng_clr[b] = s_ng_clr[a] + 1; q[n++] = b; }
         }
     }
+}
+/* campaign (2026-12-28, Cairo's first room: the Marines' barricades with a gap between read as one wall, both ends of every shut
+ * step counted as wall): the steps that something stands in, by direction; the ones low enough to hop over apart */
+static DWORD s_aboard_t;
+static uint8_t *s_ng_fmask, *s_ng_fhop;
+static int ng_step_shut(int i, int k, DWORD now)      /* 0 open, 1 shut, 2 a hop over it */
+{
+    if (s_aboard_t && now - s_aboard_t < 2500) return 0;
+    if (!s_solo || k > 7 || !s_ng_fmask || !s_ng_fshut || s_ng_shut_gen != g_h2_ng_gen || !s_ng_fshut[i] || now - s_ng_fshut[i] > 60000) return 0;
+    return !(s_ng_fmask[i] >> k & 1) ? 0 : (s_ng_fhop[i] >> k & 1) ? 2 : 1;
+}
+/* campaign, driving on: what stands in the road (parked vehicles, wrecks, big crates) is closed ground for the planner and is not cut through.
+ * Outskirts' last tunnel (2026-12-28): a Shadow that cannot be pushed, crates to the wall on its right, 2.5 free on its left between it and a gun */
+static struct { V3 at; float r; } s_ng_obs[48];
+static int s_ng_obs_n; static DWORD s_ng_obs_t;
+static void ng_obs_look(V3 me)
+{
+    uint32_t size, hw, data, i;
+    s_ng_obs_n = 0; s_ng_obs_t = GetTickCount();
+    if (!pool(0x4ECBD0, &size, &hw, &data)) return;
+    for (i = 0; i < hw && s_ng_obs_n < 48; i++) {
+        uint32_t e = data + i * size, o; int t; V3 c, v; float rr;
+        if (!MEM16(e) || ((t = MEM8(e + 3)) != 1 && t != 6 && t != 11) || !(o = MEM32(e + 8)) || MEM32(o + 0x14) != NONE_IDX) continue;
+        c = v3_at(o + 0x30); rr = MEMF(o + 0x3C);
+        if (!(rr > 0.3f && rr < 6.0f) || dist2d(c, me) > 60.0f || fabsf(c.z - me.z) > 12.0f) continue;
+        v = v3_at(o + 0x88);
+        if (t == 1) { if (dist2d(c, me) < 1.6f || v.x * v.x + v.y * v.y > 1.0f) continue; rr *= 0.65f; }
+        else if (t == 11) { if (rr < 0.6f) continue; }
+        else if (rr > 2.0f) rr *= 0.35f;
+        s_ng_obs[s_ng_obs_n].at = c; s_ng_obs[s_ng_obs_n++].r = rr + 0.7f;
+    }
+}
+static int ng_obs_has(V3 c) { int k; if (GetTickCount() - s_ng_obs_t > 8000) return 0; for (k = 0; k < s_ng_obs_n; k++) if (dist2d(c, s_ng_obs[k].at) < 0.7f) return 1; return 0; }
+static int ng_obs_line(V3 a, V3 b)      /* 1: nothing of that on the straight line */
+{
+    float dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy; int k;
+    if (!drive_on() || l2 < 0.01f || GetTickCount() - s_ng_obs_t > 8000) return 1;
+    for (k = 0; k < s_ng_obs_n; k++) {
+        V3 c = s_ng_obs[k].at; float u = ((c.x - a.x) * dx + (c.y - a.y) * dy) / l2, qx, qy, rr = s_ng_obs[k].r - 0.15f;
+        if (u <= 0 || c.z - a.z > 2.2f || c.z - a.z < -1.5f) continue;
+        if (u > 1) u = 1;
+        qx = a.x + dx * u - c.x; qy = a.y + dy * u - c.y;
+        if (qx * qx + qy * qy < rr * rr) return 0;
+    }
+    return 1;
 }
 static int ng_plan(int a, int b)
 {
@@ -525,7 +581,8 @@ static int ng_plan(int a, int b)
                     s_ng_pen[i] = add > 100.0f || s_ng_pen[i] > 100.0f ? 150.0f : s_ng_pen[i] + add < 12.0f ? s_ng_pen[i] + add : 12.0f;
         }
     }
-    { V3 pa = ng_v(a); s_ng_rim = s_solo && !s_ng_wide && ((pa.z < -60.0f && pa.z > -100.0f) || pa.x > -132.0f) && strstr(s_mem_map, "07a_highcharity") != NULL; }      /* Gravemind's prison: rings round a bottomless middle; its gardens hang in the air too (13 falls off one bend) */
+    { V3 pa = ng_v(a); s_ng_rim = s_solo && !s_ng_wide && ((pa.z < -60.0f && pa.z > -100.0f) || pa.x > -132.0f) && strstr(s_mem_map, "07a_highcharity") != NULL; }
+    if (s_solo && !s_ng_wide && (g_h2_ng_bsp == 0 || g_h2_ng_bsp == 2) && strstr(s_mem_map, "04b_floodlab")) { V3 pa = ng_v(a); if (((pa.z > 24.0f && pa.z < 34.0f) || (pa.z > 88.0f && pa.z < 99.0f)) && pa.x * pa.x + pa.y * pa.y < 400.0f) s_ng_rim = 1; }      /* Oracle's control room: ramps and rings round a pit; he cut the corner at -1.2 6.7 30.1 every time and fell back to the bottom (2026-12-28) */      /* Gravemind's prison: rings round a bottomless middle; its gardens hang in the air too (13 falls off one bend) */
     if (s_ng_wide || s_ng_rim) ng_clearance(now);
     if (s_ng_wide && s_ng_felt_n && s_ng_felt_gen == g_h2_ng_gen && now - s_ng_felt_t < 60000)
         for (k = 0; k < s_ng_felt_n; k++) for (i = 0; i < 8 && s_ng_felt[k] < n; i++) {
@@ -533,14 +590,22 @@ static int ng_plan(int a, int b)
             if (x >= 0 && x < n && s_ng_pen[x] < 25.0f) s_ng_pen[x] = 25.0f;
         }
     if (s_solo && s_ng_fshut && s_ng_shut_gen == g_h2_ng_gen)
-        for (i = 0; i < n; i++) if (s_ng_fshut[i] && now - s_ng_fshut[i] < 60000 && s_ng_pen[i] < 60.0f) s_ng_pen[i] = 60.0f;
-    if (s_ng_felt_n && s_ng_felt_gen == g_h2_ng_gen && now - s_ng_felt_t < 60000)
+        for (i = 0; i < n; i++) if (s_ng_fshut[i] && now - s_ng_fshut[i] < 60000 && s_ng_pen[i] < 60.0f) s_ng_pen[i] = s_ng_wide || !s_ng_fmask || !s_solo ? 60.0f : s_ng_pen[i] + 0.7f;
+    if (s_ng_felt_n && s_ng_felt_gen == g_h2_ng_gen && now - s_ng_felt_t < 60000 && (s_ng_wide || !s_ng_fmask || !s_solo))
         for (k = 0; k < s_ng_felt_n; k++) if (s_ng_felt[k] < n && s_ng_pen[s_ng_felt[k]] < 60.0f) s_ng_pen[s_ng_felt[k]] = 60.0f;
     if (s_solo && g_h2_ng_bsp == 1 && strstr(s_mem_map, "08a_deltacliffs"))       /* Uprising: the ramp up from the first floor, from its foot and not over its side */
         for (i = 0; i < n; i++) if (i != a && g_h2_ng[i].x >= 241 && g_h2_ng[i].x <= 247 && (g_h2_ng[i].y == 276 || g_h2_ng[i].y == 277) && g_h2_ng[i].z < 65.5f) s_ng_pen[i] = 90.0f;
     if (s_solo && g_h2_ng_bsp == 0 && s_ng_clr && strstr(s_mem_map, "08a_deltacliffs"))       /* its last yard: the ramp up between two rocks, a Ghost only fits on the left of the first */
         for (i = 0; i < n; i++) if (i != a && g_h2_ng[i].z > 11.0f && g_h2_ng[i].z < 13.5f &&
             ((g_h2_ng[i].x >= 411 && g_h2_ng[i].x <= 417 && g_h2_ng[i].y >= 118 && g_h2_ng[i].y <= 122) || (g_h2_ng[i].x >= 409 && g_h2_ng[i].x <= 412 && (g_h2_ng[i].y == 114 || g_h2_ng[i].y == 115)))) s_ng_pen[i] = 90.0f;
+    if (s_ng_wide && drive_on()) {
+        ng_obs_look(ng_v(a));
+        for (k = 0; k < s_ng_obs_n; k++) {
+            V3 p = s_ng_obs[k].at; int cx = (int)floorf(p.x / NG_G + 0.5f), cy = (int)floorf(p.y / NG_G + 0.5f), m = (int)(s_ng_obs[k].r / NG_G) + 1, x, y;
+            for (x = -m; x <= m; x++) for (y = -m; y <= m; y++) for (i = g_h2_ng_h[ng_key(cx + x, cy + y)]; i >= 0; i = g_h2_ng[i].next)
+                if (g_h2_ng[i].x == cx + x && g_h2_ng[i].y == cy + y && p.z - g_h2_ng[i].z < 2.2f && p.z - g_h2_ng[i].z > -1.0f && dist2d(ng_v(i), p) < s_ng_obs[k].r) s_ng_pen[i] = 90.0f;
+        }
+    }
     s_ng_g[a] = 0; s_ng_heap[hn] = a; s_ng_key[hn++] = 0;
     while (hn > 0) {
         int c = 0, open = 0;
@@ -562,12 +627,15 @@ static int ng_plan(int a, int b)
         for (k = 0; k < 8; k++) open += g_h2_ng[cur].e[k] >= 0 && !g_h2_ng[cur].t[k];
         for (k = 0; k < 9; k++) {
             int nb = g_h2_ng[cur].e[k], c2, ob = g_h2_ng[cur].t[k] & NG_OBJ, ty = g_h2_ng[cur].t[k] & ~NG_OBJ;
+            if (k == 8 && g_h2_ng[cur].t[8] == 3 && s_ob_carry) continue;      /* nobody teleports with the flag in hand (2026-12-28 Beaver Creek: three carriers stood on the pad till they lost it) */
             if (k == 8 && g_h2_ng[cur].t[8] == 6 && now_ - s_visible_t < 4000) continue;      /* not over a swinging machine under fire */
             float cost;
             if (nb < 0 || nb >= n || s_ng_closed[nb]) continue;
             /* along walls and edges a little dearer; a jump takes a while and may miss */
-            cost = s_ng_g[cur] + (ty >= 3 ? 2.0f : dist3d(pc, ng_v(nb)) + (ty == 2 ? 2.0f : ty ? 0.3f : 0.0f)) + (8 - open) * (s_solo ? 0.25f : 0.04f) + s_ng_pen[nb] + (ob ? 5.0f : 0.0f);
+            cost = (ty == 1 || ty == 2 ? ng_dead_cost(cur, nb) : 0.0f) + s_ng_g[cur] + (ty >= 3 ? 2.0f : dist3d(pc, ng_v(nb)) + (ty == 2 ? 2.0f : ty ? 0.3f : 0.0f)) + (8 - open) * (s_solo ? 0.25f : 0.04f) + s_ng_pen[nb] + (ob ? 5.0f : 0.0f);
+            if (!s_ng_wide && k < 8) { int sh = ng_step_shut(cur, k, now); if (sh) cost += sh == 2 ? 5.0f : 60.0f; }
             if (s_ng_rim && pc.z < -60.0f && ty && ty < 3 && pc.z - ng_v(nb).z > 1.2f && dist2d(pc, v3(-184.6f, -143.9f, 0)) > 2.8f) cost += 400.0f;      /* ring to ring: only down the shafts, a miss is the pit */
+            if (s_ng_rim && pc.z < -60.0f && ty && ty < 3 && pc.z - ng_v(nb).z > 1.2f && dist2d(ng_v(nb), pc.z > -84.0f ? v3(-185.85f, -144.1f, 0) : v3(-184.95f, -142.65f, 0)) < 1.3f) cost += 200.0f;      /* not down against the stream of the shaft that lifts: he hung there for minutes (2026-12-29); beside it */
             if (s_ng_rim && s_ng_clr) cost += s_ng_clr[nb] == 0 ? 6.0f : s_ng_clr[nb] == 1 ? 2.0f : 0.0f;
             if (s_ng_wide && s_ng_clr) {
                 static const float dear[2][7] = { { 7.0f, 4.0f, 2.0f, 0.8f, 0.3f, 0.0f, 0.0f }, { 16.0f, 12.0f, 8.0f, 5.0f, 2.5f, 1.0f, 0.0f } };     /* a tank: twice as wide */
@@ -596,6 +664,7 @@ static int ng_line(int a, int b)
         int tx = g_h2_ng[a].x + (int)floorf((float)dx * i / n + 0.5f), ty = g_h2_ng[a].y + (int)floorf((float)dy * i / n + 0.5f);
         for (k = 0; k < 8; k++) if (g_h2_ng[cur].x + s_ng_dx[k] == tx && g_h2_ng[cur].y + s_ng_dy[k] == ty) break;
         if (k == 8 || g_h2_ng[cur].e[k] < 0 || g_h2_ng[cur].t[k]) return 0;
+        if (s_solo && ng_step_shut(cur, k, GetTickCount())) return 0;
         cur = g_h2_ng[cur].e[k];
         if (s_solo && s_ng_pen && (s_ng_felt_n || s_ng_pen[cur] == 90.0f) && s_ng_pen[cur] >= 60.0f) return 0;      /* something stands there */
     }
@@ -612,10 +681,24 @@ static int ng_obj_ahead(void)
 /* campaign: something stands here that was not there when the floor was scanned (Outskirts' tunnel: a wrecked Shadow across
  * half the road, a minute of jumping at it): feel out all of it, 5 units round, so that the next way goes round the lot */
 static V3 s_ng_feel_at, s_ng_crate[24]; static int s_ng_crate_n;      /* loose cover blocks near: only the floor round these is felt out */
+static uint8_t s_ng_felt_low[NG_FELT / 2 + 1];
+static V3 s_ng_doors[16]; static int s_ng_door_n;      /* doors near: they open when he comes up to them, no wall; a locked one is found out by standing at it (ng_stuck) */
+static void ng_doors(V3 me)
+{
+    uint32_t size, hw, data, i;
+    s_ng_door_n = 0;
+    if (!pool(0x4ECBD0, &size, &hw, &data)) return;
+    for (i = 0; i < hw && s_ng_door_n < 16; i++) {
+        uint32_t e = data + i * size, o; const char *n;
+        if (MEM16(e) && MEM8(e + 3) == 7 && (o = MEM32(e + 8)) && dist3d(v3_at(o + 0x30), me) < 12.0f && (n = tag_name(MEM32(o))) && strstr(n, "door")) s_ng_doors[s_ng_door_n++] = v3_at(o + 0x30);
+    }
+}
+static int ng_dir(int a, int b);
 static void ng_feel(void)
 {
     int cx = (int)floorf(s_ng_feel_at.x / NG_G + 0.5f), cy = (int)floorf(s_ng_feel_at.y / NG_G + 0.5f), x, y, i, k, h, n = 0;
     int R = s_ng_crate_n ? 16 : 10;
+    if (!ng_on()) return;      /* not loaded yet: two crashes right after a start with loose blocks near him (2026-12-29) */
     for (x = -R; x <= R; x++) for (y = -R; y <= R; y++) {
         if (x * x + y * y > R * R + 10) continue;
         if (s_ng_crate_n) { V3 w = v3((cx + x) * NG_G, (cy + y) * NG_G, 0); for (h = 0; h < s_ng_crate_n && dist2d(w, s_ng_crate[h]) > 2.2f; h++); if (h == s_ng_crate_n) continue; }
@@ -627,10 +710,16 @@ static void ng_feel(void)
                 int nb = g_h2_ng[i].e[k];
                 if (nb <= i) continue;
                 b = ng_v(nb);
+                for (h = 0; h < s_ng_door_n && dist2d(v3((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f, 0), s_ng_doors[h]) > 1.0f; h++);
+                if (h < s_ng_door_n) continue;
                 float ln = dist2d(a, b), ox = ln > 0.01f ? -(b.y - a.y) / ln * 0.27f : 0, oy = ln > 0.01f ? (b.x - a.x) / ln * 0.27f : 0;
                 for (h = 0; h < (s_ng_crate_n ? 6 : 2); h++) {      /* round a loose block: as wide as it is itself */
                     float w = h < 2 ? 0.0f : h < 4 ? 1.0f : -1.0f, up = h & 1 ? 0.55f : 0.25f;
                     if (!ray_test(s_my_index, NONE_IDX, v3(a.x + ox * w, a.y + oy * w, a.z + up), v3(b.x + ox * w, b.y + oy * w, b.z + up), 0x8u)) {
+                        int w2, low = b.z - a.z < 0.3f && a.z - b.z < 0.3f;      /* under 0.62: a jump goes over it */
+                        for (w2 = -1; w2 <= 1 && low; w2++) if (!ray_test(s_my_index, NONE_IDX, v3(a.x + ox * w2, a.y + oy * w2, a.z + 0.68f), v3(b.x + ox * w2, b.y + oy * w2, b.z + 0.68f), 0x8u) ||
+                                                                      !ray_test(s_my_index, NONE_IDX, v3(a.x + ox * w2, a.y + oy * w2, a.z + 1.1f), v3(b.x + ox * w2, b.y + oy * w2, b.z + 1.1f), 0x8u)) low = 0;
+                        s_ng_felt_low[n / 2] = (uint8_t)low;
                         s_ng_felt[n++] = i; s_ng_felt[n++] = nb; break;
                     }
                 }
@@ -641,20 +730,58 @@ static void ng_feel(void)
     if (s_solo && (s_ng_fshut || (s_ng_fshut = (DWORD *)calloc(NG_MAX, sizeof *s_ng_fshut)))) {
         if (s_ng_shut_gen != g_h2_ng_gen) { memset(s_ng_fshut, 0, NG_MAX * sizeof *s_ng_fshut); s_ng_shut_gen = g_h2_ng_gen; }
         for (i = 0; i < g_h2_ng_n; i++) if (s_ng_fshut[i] && dist3d(ng_v(i), s_ng_feel_at) < R * NG_G - 1.0f) s_ng_fshut[i] = 0;
+        if (!s_ng_fmask) { uint8_t *m = (uint8_t *)calloc(NG_MAX, 2); if (m) { s_ng_fhop = m + NG_MAX; s_ng_fmask = m; } }
+        if (s_ng_fmask) {
+            for (i = 0; i < g_h2_ng_n; i++) if (!s_ng_fshut[i]) s_ng_fmask[i] = s_ng_fhop[i] = 0;
+            for (i = 0; i + 1 < n; i += 2) for (h = 0; h < 2; h++) {
+                int p = s_ng_felt[i + h], d = ng_dir(p, s_ng_felt[i + 1 - h]);
+                if (d < 0 || d > 7) continue;
+                s_ng_fmask[p] |= (uint8_t)(1 << d);
+                if (s_ng_felt_low[i / 2]) s_ng_fhop[p] |= (uint8_t)(1 << d); else s_ng_fhop[p] &= (uint8_t)~(1 << d);
+            }
+        }
         for (i = 0; i < n; i++) s_ng_fshut[s_ng_felt[i]] = s_ng_felt_t;
     }
 }
 static DWORD s_ng_exact_t;      /* campaign: just stuck: from floor point to floor point for a while, no corner cut (The Arbiter's stairs: half a step off the line, into the rail) */
 /* it doesn't get on here: another way for 45 s */
+/* a hop or drop it stood stuck at (Zanzibar's wall by the wheel has a rail the rays miss: 21 to 28 times a match, 2026-12-30): from the second
+ * time on every bot takes another way, for the whole map; plain floor is left alone */
+static void ng_dead_add(void)
+{
+    int i, k, d;
+    if (!s_mp) return;
+    if (g_h2_ng_dead_gen != g_h2_ng_gen) { memset(g_h2_ng_dead, 0, sizeof g_h2_ng_dead); g_h2_ng_dead_gen = g_h2_ng_gen; }
+    for (i = s_ngr_pos; i < s_ngr_pos + 3 && i + 1 < s_ngr_n; i++) {
+        V3 a, b;
+        d = ng_dir(s_ngr[i], s_ngr[i + 1]);
+        if (d < 0 || d > 7 || !(g_h2_ng[s_ngr[i]].t[d] & ~NG_OBJ)) continue;
+        a = ng_v(s_ngr[i]); b = ng_v(s_ngr[i + 1]);
+        for (k = 0; k < 24 && g_h2_ng_dead[k].n && !(dist3d(g_h2_ng_dead[k].a, a) < 1.3f && dist3d(g_h2_ng_dead[k].b, b) < 1.3f); k++) ;
+        if (k == 24) return;
+        if (!g_h2_ng_dead[k].n) { g_h2_ng_dead[k].a = a; g_h2_ng_dead[k].b = b; }
+        if (++g_h2_ng_dead[k].n == 2) bot_log("[BOT] floor map: no way over at %.1f %.1f %.1f to %.1f %.1f %.1f: not used any more on this map\n", a.x, a.y, a.z, b.x, b.y, b.z);
+        return;
+    }
+}
+static float ng_dead_cost(int from, int to)
+{
+    int k;
+    if (!s_mp || g_h2_ng_dead_gen != g_h2_ng_gen) return 0;
+    for (k = 0; k < 24 && g_h2_ng_dead[k].n; k++)
+        if (g_h2_ng_dead[k].n >= 2 && dist3d(g_h2_ng_dead[k].a, ng_v(from)) < 1.3f && dist3d(g_h2_ng_dead[k].b, ng_v(to)) < 1.3f) return 60.0f;
+    return 0;
+}
 static void ng_stuck(DWORD now)
 {
     int k, old = 0, i = s_ngr_pos + 1 < s_ngr_n ? s_ngr_pos + 1 : s_ngr_n - 1;
     if (s_ngr_n < 2 || i < 0) return;
+    ng_dead_add();
     for (k = 0; k < 12; k++) if (!s_ng_block[k].until || (int)(s_ng_block[k].until - s_ng_block[old].until) < 0) old = k;
     s_ng_block[old].at = ng_v(s_ngr[i]); s_ng_block[old].until = now + (s_solo ? 60000 : 45000);
     bot_log("[BOT] floor map: stuck at %.1f %.1f %.1f: another way for a while\n", s_ng_block[old].at.x, s_ng_block[old].at.y, s_ng_block[old].at.z);
-    if (s_solo && (now - s_ng_felt_t > 8000 || !s_ng_felt_n || dist3d(s_solo_me, s_ng_feel_at) > 4.0f)) {
-        s_ng_feel_at = s_solo_me; s_ng_felt_n = 0; s_ng_crate_n = 0;
+    if (s_solo && !(s_aboard_t && now - s_aboard_t < 2500) && (now - s_ng_felt_t > 8000 || !s_ng_felt_n || dist3d(s_solo_me, s_ng_feel_at) > 4.0f)) {
+        s_ng_feel_at = s_solo_me; s_ng_felt_n = 0; s_ng_crate_n = 0; ng_doors(s_solo_me);
         gt_run(ng_feel);
         if (s_ng_felt_n) bot_log("[BOT] floor map: something stands here: %d steps round it shut\n", s_ng_felt_n / 2);
     }
@@ -667,18 +794,27 @@ static void ng_crates(V3 me, DWORD now)
     static DWORD look_t; uint32_t size, hw, data, i;
     if (now - look_t < 700) return;
     look_t = now;
+    if (s_aboard_t && now - s_aboard_t < 2500) { if (s_ng_felt_n) { s_ng_felt_n = 0; s_ngr_n = 0; } return; }      /* on the Scarab: its own hull read as loose blocks and shut the steps down into it (2026-12-28) */
     if (dist3d(me, s_ng_feel_at) < 4.0f && now - s_ng_felt_t < 12000) return;
     s_ng_crate_n = 0;
     if (!pool(0x4ECBD0, &size, &hw, &data)) return;
     for (i = 0; i < hw && s_ng_crate_n < 24; i++) {
         uint32_t e = data + i * size, o;
-        if (MEM16(e) && MEM8(e + 3) == 6 && (o = MEM32(e + 8)) && dist3d(v3_at(o + 0x30), me) < 9.0f) s_ng_crate[s_ng_crate_n++] = v3_at(o + 0x30);
+        if (MEM16(e) && MEM8(e + 3) == 6 && (o = MEM32(e + 8)) && MEM32(o + 0x14) == NONE_IDX && dist3d(v3_at(o + 0x30), me) < 9.0f) s_ng_crate[s_ng_crate_n++] = v3_at(o + 0x30);
     }
     if (!s_ng_crate_n) return;
     { int was = s_ng_felt_n; static DWORD said;
-      s_ng_feel_at = me; s_ng_felt_n = 0; gt_run(ng_feel);
+      s_ng_feel_at = me; s_ng_felt_n = 0; if (s_solo) ng_doors(me); else s_ng_door_n = 0; gt_run(ng_feel);
       if (s_ng_felt_n || was) s_ngr_n = 0;
       if (now - said > 5000) { said = now; bot_log("[BOT] floor map: %d loose blocks near: %d steps round them shut\n", s_ng_crate_n, s_ng_felt_n / 2); } }
+}
+/* floor on all sides of a point, 1.5 out: a hop over a wall or a drop to it can't end in a pit (Zanzibar's low wall; not Lockout's narrow floor) */
+static int ng_floor_round(int i)
+{
+    V3 c = ng_v(i); int a, r;
+    for (a = 0; a < 8; a++) for (r = 1; r <= 2; r++)
+        if (ng_near(v3(c.x + 0.75f * r * cosf(a * 0.785398f), c.y + 0.75f * r * sinf(a * 0.785398f), c.z - 1.5f), 0.45f, 3.0f) < 0) return 0;
+    return 1;
 }
 /* the next point to walk to; 0: there, or straight on from here; -1: not on the scanned floor, use the learned ways */
 static V3 s_ng_own; static DWORD s_ng_own_t;      /* one goal has the planner to itself: two in turn cancel each other out */
@@ -693,7 +829,7 @@ static int ng_next(V3 me, V3 goal, DWORD now, V3 *wp)
     if (s_solo) ng_crates(me, now);
     if (ride_t && now - ride_t < 3000) {      /* going up on a lift: towards where it lands */
         if (fabsf(me.z - ride_to.z) < 0.25f || dist2d(me, ride_to) < 0.4f) ride_t = 0;
-        else { *wp = ride_to; s_ng_follow_t = now; s_route_a = s_route_b = 0; return 1; }
+        else { *wp = ride_to; s_ng_follow_t = s_ng_drop_t = now; s_route_a = s_route_b = 0; return 1; }
     }
     for (i = s_ngr_pos > 3 ? s_ngr_pos - 3 : 0; i < s_ngr_n && i < s_ngr_pos + 16; i++) {
         V3 q = ng_v(s_ngr[i]);
@@ -747,11 +883,20 @@ static int ng_next(V3 me, V3 goal, DWORD now, V3 *wp)
         if (now - said > 5000) { V3 q = ng_v(b); said = now; bot_log("[BOT] floor map: %d steps to %.1f %.1f %.1f\n", s_ngr_n, q.x, q.y, q.z); }
         best = 0;
     }
+    /* campaign: as good as on the next point already: from there on. A way that ended at a point 0.22 off read as "there": he stood
+     * at Cairo's first ledge for good (2026-12-28) */
+    while (s_solo && best >= 0 && best + 2 < s_ngr_n && dist2d(me, ng_v(s_ngr[best + 1])) < 0.3f && fabsf(ng_v(s_ngr[best + 1]).z - me.z) < 0.35f &&
+           (k = ng_dir(s_ngr[best], s_ngr[best + 1])) >= 0 && k < 8 && !(g_h2_ng[s_ngr[best]].t[k] & ~NG_OBJ)) best++;
     s_ngr_pos = best;
     if (best >= s_ngr_n - 1) return 0;
     s_ng_follow_t = now;
     s_route_a = s_route_b = 0;       /* on a way (nav_edge_fail and the stuck code: ng_stuck) */
     k = ng_dir(s_ngr[best], s_ngr[best + 1]);
+    if (k == 8 || (s_mp && k >= 0 && k < 8 && (g_h2_ng[s_ngr[best]].t[k] & ~NG_OBJ) && ng_floor_round(s_ngr[best + 1]))) s_ng_drop_t = now;
+    else if (s_mp && best + 2 < s_ngr_n) {      /* or the step after it: the look ahead reaches that far */
+        int k2 = ng_dir(s_ngr[best + 1], s_ngr[best + 2]);
+        if (k2 >= 0 && k2 < 8 && (g_h2_ng[s_ngr[best + 1]].t[k2] & ~NG_OBJ) && ng_floor_round(s_ngr[best + 2])) s_ng_drop_t = now;
+    }
     if (k == 8) {       /* a teleporter or a lift: onto it */
         V3 from = ng_v(s_ngr[best]), to = ng_v(s_ngr[best + 1]);
         if (g_h2_ng[s_ngr[best]].t[k] == 6) {
@@ -784,6 +929,13 @@ static int ng_next(V3 me, V3 goal, DWORD now, V3 *wp)
         if ((g_h2_ng[s_ngr[best]].t[k] & ~NG_OBJ) == 1) { V3 u = ng_v(s_ngr[best]); wp->x += (wp->x - u.x) * 0.6f; wp->y += (wp->y - u.y) * 0.6f; }
         return 1;
     }
+    if (k >= 0 && k < 8 && ng_step_shut(s_ngr[best], k, now) == 2) {      /* a barricade in the way, low enough: over it */
+        V3 u = ng_v(s_ngr[best]), v = ng_v(s_ngr[best + 1]);
+        *wp = v3(v.x + (v.x - u.x) * 0.8f, v.y + (v.y - u.y) * 0.8f, v.z);
+        if (dist2d(me, u) > 0.35f && dist2d(me, v) > 0.6f) *wp = u;
+        else if (now - jump_t > 1100) { jump_t = now; s_jump_until = now + 250; }
+        return 1;
+    }
     if (s_solo && s_ng_exact_t && now - s_ng_exact_t < 7000) {
         static int touched = -1;
         if (dist2d(me, ng_v(s_ngr[best])) < 0.22f) touched = s_ngr[best];
@@ -795,12 +947,37 @@ static int ng_next(V3 me, V3 goal, DWORD now, V3 *wp)
     for (j = best + 1; j < s_ngr_n && j <= best + 12; j++) {
         if ((k = ng_dir(s_ngr[j - 1], s_ngr[j])) < 0 || g_h2_ng[s_ngr[j - 1]].t[k]) break;
         if (j > best + 1 && !ng_line(s_ngr[best], s_ngr[j])) break;
-        if (j > best + 1 && s_ng_rim && s_solo && (j > best + 6 || !ng_wide_line(me, ng_v(s_ngr[j]), 1))) break;      /* no corner cut over the rim of a pit */
+        if (j > best + 1 && s_ng_rim && s_solo && (j > best + 6 || !ng_rim_line(me, ng_v(s_ngr[j])))) break;      /* no corner cut over the rim of a pit */
         hi = j;
     }
     *wp = ng_v(s_ngr[hi]);
     if (s_solo && hi + 1 < s_ngr_n && dist2d(me, *wp) < 1.0f && ng_v(s_ngr[hi + 1]).z < wp->z - 0.8f) s_slow_t = now;
     return 1;
+}
+/* the floor round him as text in the log: @ him, * his way, . floor, # a step of it shut, h to be hopped over, X given up for a while, D a drop or a ledge */
+static void ng_draw(V3 me, DWORD now)
+{
+    static DWORD said; int cx = (int)floorf(me.x / NG_G + 0.5f), cy = (int)floorf(me.y / NG_G + 0.5f), x, y, i, k; char ln[64];
+    if (!ng_on() || (said && now - said < 25000)) return;
+    said = now;
+    bot_log("[BOT] map: middle %.1f %.1f %.1f, half a unit a letter, up = +y, his way of %d points\n", cx * NG_G, cy * NG_G, me.z, s_ngr_n);
+    for (y = 11; y >= -11; y--) {
+        for (x = -22; x <= 22; x++) {
+            char c = ' ';
+            for (i = g_h2_ng_h[ng_key(cx + x, cy + y)]; i >= 0; i = g_h2_ng[i].next) {
+                if (g_h2_ng[i].x != cx + x || g_h2_ng[i].y != cy + y || fabsf(g_h2_ng[i].z - me.z) > 1.4f) continue;
+                c = '.';
+                for (k = 0; k < 8; k++) if (g_h2_ng[i].e[k] >= 0 && (g_h2_ng[i].t[k] & ~NG_OBJ)) c = 'D';
+                for (k = 0; k < 8; k++) { int sh = ng_step_shut(i, k, now); if (sh == 1) c = '#'; else if (sh == 2 && c != '#') c = 'h'; }
+                for (k = 0; k < 12; k++) if (s_ng_block[k].until && (int)(s_ng_block[k].until - now) > 0 && dist2d(s_ng_block[k].at, ng_v(i)) < 0.8f) c = 'X';
+                for (k = s_ngr_pos; k < s_ngr_n; k++) if (s_ngr[k] == i) { c = c == '#' ? '%' : c == 'h' ? 'H' : '*'; break; }
+                break;
+            }
+            ln[x + 22] = !x && !y ? '@' : c;
+        }
+        ln[45] = 0;
+        bot_log("[BOT] map |%s|\n", ln);
+    }
 }
 /* the same way for a vehicle: as far on along it as is straight and free of ledges up, up to 12 units */
 static DWORD s_ng_wide_last;
@@ -813,6 +990,17 @@ static int ng_wide_line(V3 a, V3 b, int need)
     for (u = 1.0f; u < l; u += 0.7f) {
         int i = ng_near(v3(a.x + (b.x - a.x) * u / l, a.y + (b.y - a.y) * u / l, a.z + (b.z - a.z) * u / l), 0.6f, 0.8f);
         if (i < 0 || (s_ng_clr[i] < need && !(s_solo && !s_ng_tank && u < 1.8f))) return 0;      /* a Ghost at the wall already: from 1.5 on */
+    }
+    return 1;
+}
+/* on foot beside a pit: floor under the whole straight line, and off the rim from 0.6 on. ng_wide_line lets the first 1.8 pass (a Ghost
+ * at a wall): he cut the ring's bend at -6.8 1.2 29.9 in Oracle's control room four times (2026-12-28) */
+static int ng_rim_line(V3 a, V3 b)
+{
+    float l = dist2d(a, b), u;
+    for (u = 0.3f; u < l; u += 0.3f) {
+        int i = ng_near(v3(a.x + (b.x - a.x) * u / l, a.y + (b.y - a.y) * u / l, a.z + (b.z - a.z) * u / l), 0.4f, 0.8f);
+        if (i < 0 || (s_ng_clr && u > 0.6f && s_ng_clr[i] < 1)) return 0;
     }
     return 1;
 }
@@ -834,6 +1022,7 @@ static int ng_drive(V3 vp, V3 goal, DWORD now, V3 *wp)
         if (!ng_line(s_ngr[s_ngr_pos], s_ngr[j])) break;
         if (s_ng_clr && s_ng_clr[s_ngr[j]] < need) need = s_ng_clr[s_ngr[j]];
         if (j > s_ngr_pos + 3 && !ng_wide_line(vp, ng_v(s_ngr[j]), need)) break;
+        if (j > s_ngr_pos + 2 && !ng_obs_line(vp, ng_v(s_ngr[j]))) break;
         hi = j;
     }
     if (s_solo && !s_ng_tank && hi < s_ngr_pos + 4) {      /* never a point under its nose: the heading would jump about (Uprising: 3 s lost at every bend) */
@@ -855,7 +1044,7 @@ static void ng_lift_watch(V3 me, DWORD now)
     last = me; last_t = now;
     g = ng_near(me, 0.6f, 0.15f);
     if (g < 0) return;
-    if (have && now - air_t > 350 && now - air_t < 5000 && me.z - from.z > 0.9f && dist2d(me, from) < 20.0f && ng_near(from, 1.0f, 0.5f) >= 0) {
+    if (have && now - air_t > 350 && now - air_t < 5000 && me.z - from.z > (s_solo ? 0.9f : NG_LIFT_UP) && dist2d(me, from) < 20.0f && ng_near(from, 1.0f, 0.5f) >= 0) {
         int a = ng_near(from, 1.0f, 0.5f);
         if (a >= 0 && a != g && g_h2_ng[a].e[8] < 0) {
             char path[MAX_PATH]; FILE *f; V3 q = ng_v(g);

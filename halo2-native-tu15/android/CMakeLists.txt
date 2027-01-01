@@ -132,6 +132,7 @@ set(H2_SERVER_SOURCES
     ${H2_ROOT}/src/h2_interp.c
     ${H2_ROOT}/src/h2_taps.c
     ${H2_ROOT}/src/h2_pace.c
+    ${H2_ROOT}/src/h2_aim_assist.c
     ${H2_ROOT}/src/h2_checkpoint.c
     ${H2_ROOT}/src/h2_account.c
     ${H2_ROOT}/src/h2_content.c
@@ -232,6 +233,7 @@ static const unsigned long long TP_BYTES[TP_PARTS] = { ${_tp_bytes}};
     add_library(main SHARED ${H2_SERVER_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/app_android.c ${CMAKE_CURRENT_SOURCE_DIR}/app_menu.c ${CMAKE_CURRENT_SOURCE_DIR}/app_touch.c
         ${H2_ROOT}/src/h2_gyro.c   # gyro aiming (issue #56)
         ${H2_ROOT}/src/h2_padmap.c # the player's own controller buttons
+        ${H2_ROOT}/src/h2_borders.c # the picture in place of the black bars (issue #94)
         ${H2_COREMATH_OBJECTS}
         ${CMAKE_CURRENT_SOURCE_DIR}/app_texpack.c
         ${H2_ROOT}/src/h2_buttons.c ${H2_ROOT}/src/h2_button_layout.c   # button prompts (issue #53)

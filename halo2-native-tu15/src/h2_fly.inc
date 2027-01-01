@@ -192,6 +192,7 @@ static void fly_begin(V3 from, V3 to)
     s_fly_state = 1;
 }
 /* a place out of sight of the Wraiths the Scarab has to deal with: while they see him they go for him, never to where it shells them, and it waits */
+static V3 s_lurk_died[8] = { { 134.0f, -34.0f, 30.0f } }; static int s_lurk_dn = 1;      /* shot down there: over the Brutes' ledge (6 lives of 25 s, 2026-12-29) */
 static V3 s_lurk, s_lurk_vp, s_lurk_bad[8]; static int s_lurk_ok, s_lurk_bn, s_lurk_n;
 static void hide_look(void)
 {
@@ -204,8 +205,12 @@ static void hide_look(void)
         if (d >= b || dist2d(p, v3(51.8f, -40.0f, 0)) < 11.0f) continue;
         for (i = 0; i < s_lurk_bn && dist3d(p, s_lurk_bad[i]) > 4.0f; i++) ;
         if (i < s_lurk_bn) continue;
+        for (i = 0; i < s_lurk_dn && dist3d(p, s_lurk_died[i]) > 18.0f; i++) ;
+        if (i < s_lurk_dn) continue;
         for (i = 0; i < 6; i++) if (ray_test(s_my_index, s_fly_veh, v3(w[i][0], w[i][1], w[i][2]), p, 0x0080000Du)) break;
         if (i < 6) continue;
+        for (i = 0; i < 12; i++) if (s_foe_seen[i].t && GetTickCount() - s_foe_seen[i].t < 60000 && dist3d(s_foe_seen[i].at, p) < 45.0f && ray_test(s_my_index, s_fly_veh, v3(s_foe_seen[i].at.x, s_foe_seen[i].at.y, s_foe_seen[i].at.z + 0.6f), p, 0x0080000Du)) break;
+        if (i < 12) continue;
         s_lurk_n++;
         if (!fly_tube(p, v3(p.x + 6, p.y, p.z), 3.0f) || !fly_tube(p, v3(p.x - 6, p.y, p.z), 3.0f) || !fly_tube(p, v3(p.x, p.y + 6, p.z), 3.0f) || !fly_tube(p, v3(p.x, p.y - 6, p.z), 3.0f)) continue;
         b = d; s_lurk = p; s_lurk_ok = 1;
@@ -235,6 +240,109 @@ static void fly_watch(V3 me, DWORD now)
     }
     if (s_fly_state == 3 && now - bad > 15000) s_fly_state = 0;
 }
+/* The Arbiter's second arm: ten on the landing, four of them at guns on its corners: whole shields gone in 3 s to whoever flies in
+ * (2026-12-28, 8 deaths). So their number is brought down from the air first: up beside it, at a gunner from 60 to 26 away, off again,
+ * and under the landing till the shields are back. Few left: the script sees it too, and its door opens sooner than by the clock. */
+static V3 s_lz_at, s_lz_men[16], s_lz_post[24], s_lz_hid[96], s_lz_from; static int s_lz_n, s_lz_ours, s_lz_sees[24], s_lz_posts, s_lz_hids, s_lz_i, s_lz_seen;
+static void lz_look(void)      /* the living ones on it */
+{
+    uint32_t size, hw, data, i; int n = 0, ours = 0;
+    if (!pool(0x4ECBD0, &size, &hw, &data)) return;
+    for (i = 0; i < hw && n < 16; i++) {
+        uint32_t e = data + i * size, o; V3 p;
+        if (!MEM16(e) || MEM8(e + 3) != 0 || !(o = MEM32(e + 8)) || MEMF(o + 0xEC) <= 0.0f || o == s_mine_obj) continue;
+        p = v3_at(o + 0x64);
+        if (fabsf(p.x) > 18.0f || p.y < 118.0f || p.y > 150.0f || p.z < 51.0f || p.z > 59.0f) continue;
+        if (!teams_enemy((int16_t)MEM16(s_mine_obj + 0x138), (int16_t)MEM16(o + 0x138))) { ours++; continue; }
+        s_lz_men[n++] = v3(p.x, p.y, p.z + 0.2f);
+    }
+    s_lz_n = n; s_lz_ours = ours;
+}
+static int lz_sees(V3 a, int k)
+{
+    V3 m = s_lz_men[k], d = v3(m.x - a.x, m.y - a.y, m.z - a.z); float l = dist3d(a, m);
+    return l > 4.0f && ray_test(s_my_index, s_fly_veh, a, v3(m.x - d.x / l * 0.8f, m.y - d.y / l * 0.8f, m.z - d.z / l * 0.8f), 0x0080000Du);
+}
+static void lz_scan(void)      /* game thread, a slice of the air round the landing each time: from where are some of them seen, from where none */
+{
+    int c = 0, k;
+    for (; s_lz_i < 19 * 20 * 4 && c < 36; s_lz_i++) {
+        V3 p = v3(-54.0f + s_lz_i % 19 * 6.0f, 92.0f + s_lz_i / 19 % 20 * 6.0f, 52.0f + s_lz_i / 380 * 7.0f); float near_ = 1e9f; int n = 0;
+        for (k = 0; k < s_lz_n; k++) { float d = dist3d(p, s_lz_men[k]); if (d < near_) near_ = d; }
+        if (near_ < 34.0f || near_ > 50.0f) continue;
+        if (!fly_tube(v3(p.x - 4, p.y, p.z), v3(p.x + 4, p.y, p.z), 3.0f) || !fly_tube(v3(p.x, p.y - 4, p.z), v3(p.x, p.y + 4, p.z), 3.0f)) continue;
+        c++;
+        for (k = 0; k < s_lz_n; k++) n += lz_sees(p, k);
+        if (!n) { if (s_lz_hids < 96) s_lz_hid[s_lz_hids++] = p; }
+        else if (s_lz_posts < 24) { s_lz_sees[s_lz_posts] = n; s_lz_post[s_lz_posts++] = p; }
+        else { int w = 0; for (k = 1; k < 24; k++) if (s_lz_sees[k] > s_lz_sees[w]) w = k; if (n < s_lz_sees[w]) { s_lz_sees[w] = n; s_lz_post[w] = p; } }
+    }
+}
+static void lz_pick(void)      /* game thread: the one to shoot at from here: seen, a gunner on a corner before the others, then the nearest */
+{
+    float b = 1e9f; int k;
+    s_lz_seen = 0;
+    for (k = 0; k < s_lz_n; k++) if (lz_sees(s_lz_from, k)) {
+        float d = dist3d(s_lz_from, s_lz_men[k]) + (fabsf(s_lz_men[k].x) > 8.0f ? 0.0f : 12.0f);
+        s_lz_seen++; if (d < b) { b = d; s_lz_at = s_lz_men[k]; }
+    }
+}
+static V3 s_lz_to; static int s_lz_clear;
+static void lz_line(void) { s_lz_clear = fly_tube(s_lz_from, s_lz_to, 2.6f); }      /* game thread: straight there? */
+/* 0: nothing to do here; else as fly_way, with -1 for 0 and 9 for "along the way found" */
+static int lz_siege(V3 vp, DWORD now, V3 *g)
+{
+    static V3 last, a; static DWORD look, t0, dive_t, said, pick_t; static DWORD scan_t, few_t, have_t; static V3 no[12]; static int no_n; static int rest, dive, side, done, runs, have, bad, scan_n;
+    int k;
+    if (strcmp(s_flights[s_fly_k].map, "04a_gasgiant") || vp.y < 60.0f) return 0;
+    if (dist3d(vp, last) > 15.0f) { t0 = 0; rest = dive = done = have = bad = no_n = 0; s_fly_state = 0; look = 0; }      /* put back */
+    last = vp;
+    if (now - look > 200 || !look) { look = now; lz_look(); }
+    if (!t0 && s_lz_ours >= 2 && !s_lz_n) { t0 = now; done = 1; s_fly_state = 0; s_fly_clock = now - s_flights[s_fly_k].hold_ms; bot_log("[BOT] flight: %d of ours on the landing already: down to it\n", s_lz_ours); }      /* their Phantom comes last of all */
+    if (!t0) { if (s_lz_n < 4) return 0; t0 = now; s_lz_i = s_lz_posts = s_lz_hids = 0; scan_t = now; scan_n = s_lz_n; bot_log("[BOT] flight: %d on the landing: at them from the air first\n", s_lz_n); }
+    if (s_lz_n > 0) few_t = now;      /* thinned out, the script sends four more: none for 3 s, then down */
+    if (done == 1 && s_lz_n >= 3 && dist2d(vp, s_flights[s_fly_k].end) > 12.0f) { done = 0; t0 = now - 60000; have = bad = 0; scan_t = 0; bot_log("[BOT] flight: landing: %d of them again: not down yet\n", s_lz_n); }
+    if (done) return 0;
+    if (!dive && !rest && !have && s_lz_n && now - scan_t > 5000 && (s_lz_n != scan_n || bad >= 3)) { s_lz_i = s_lz_posts = s_lz_hids = 0; scan_t = now; scan_n = s_lz_n; }      /* the places were for those who stood there then */
+    if (s_lz_i < 19 * 20 * 4) {
+        gt_run(lz_scan); if (s_lz_i < 19 * 20 * 4) { *g = vp; return 3; }
+        bot_log("[BOT] flight: landing: %d places to shoot from, %d out of sight, %u ms\n", s_lz_posts, s_lz_hids, now - scan_t);
+        for (k = 0; k < s_lz_posts; k += 6) bot_log("[BOT] flight: landing: place %.0f %.0f %.0f sees %d\n", s_lz_post[k].x, s_lz_post[k].y, s_lz_post[k].z, s_lz_sees[k]);
+    }
+    if (now - few_t > 3000 || (s_lz_n <= 2 && (!s_lz_posts || bad > 11)) || now - t0 > 420000 || bad > 30) { done = now - t0 > 420000 || bad > 30 ? 2 : 1; s_fly_state = 0; s_fly_clock = now - s_flights[s_fly_k].hold_ms; bot_log("[BOT] flight: %d left on the landing after %u s and %d dives: down to it\n", s_lz_n, (now - t0) / 1000, runs); return 0; }
+    if (now - said > 5000) { said = now; bot_log("[BOT] flight: landing: %d left, %s, at %.0f %.0f %.0f for %.0f %.0f %.0f, shields %.2f\n", s_lz_n, rest ? "out of sight" : dive ? "at them" : "going round", vp.x, vp.y, vp.z, dive ? s_lz_at.x : a.x, dive ? s_lz_at.y : a.y, dive ? s_lz_at.z : a.z, s_my_sh); }
+    if (rest && s_my_sh > 0.95f) { rest = have = 0; }
+    if (!s_lz_n && !rest) { *g = vp; return 3; }
+    if (!rest && s_my_sh < 0.55f) { rest = 1; dive = have = 0; }
+    if (!dive && !rest && now - pick_t > 400) {      /* whoever is seen on the way will do */
+        pick_t = now; s_lz_from = vp; s_lz_seen = 0; gt_run(lz_pick);
+        if (s_lz_seen && dist3d(vp, s_lz_at) < 56.0f && dist3d(vp, s_lz_at) > 30.0f) { dive = 1; dive_t = now; runs++; bad = 0; bot_log("[BOT] flight: landing: dive %d at %.0f %.0f %.0f from %.0f %.0f %.0f, %d in sight\n", runs, s_lz_at.x, s_lz_at.y, s_lz_at.z, vp.x, vp.y, vp.z, s_lz_seen); }
+    }
+    if (dive) {
+        if (now - pick_t > 400) { pick_t = now; s_lz_from = vp; gt_run(lz_pick); }
+        if (!s_lz_seen || dist3d(vp, s_lz_at) < 24.0f || now - dive_t > 10000) { dive = have = 0; s_fly_state = 0; return -1; }
+        *g = s_lz_at; s_dive_fire = now; s_fly_end = v3(0, 0, -999.0f);
+        return 1;
+    }
+    if (!have) {      /* the next place: the nearest hidden one, or one to shoot from, another side each time */
+        float b = 1e9f, d;
+        a = s_flights[s_fly_k].hold;
+        if (rest) { for (k = 0; k < s_lz_hids; k++) if ((d = dist3d(vp, s_lz_hid[k])) < b) { b = d; a = s_lz_hid[k]; } }
+        else { side++; for (k = 0; k < s_lz_posts; k++) { d = dist3d(vp, s_lz_post[k]) + 8.0f * s_lz_sees[k] + ((k + side) % 3 ? 0.0f : 40.0f); { int m; for (m = 0; m < no_n && m < 12; m++) if (dist3d(no[m], s_lz_post[k]) < 8.0f) d += 300.0f; } if (d < b && dist3d(vp, s_lz_post[k]) > 12.0f) { b = d; a = s_lz_post[k]; } } }
+        have = 1; have_t = now; s_fly_state = 0;
+    }
+    if (!rest && now - have_t > 6000 + (DWORD)(dist3d(s_lz_from, a) * 250.0f)) { bot_log("[BOT] flight: landing: %.0f %.0f %.0f not reached, another place\n", a.x, a.y, a.z); no[no_n++ % 12] = a; have = 0; bad++; s_fly_state = 0; return -1; }
+    if (dist3d(vp, a) < 7.0f) { if (rest) { *g = a; return 3; } have = 0; bad++; return -1; }
+    {
+        static DWORD line_t;
+        if (now - line_t > 500) { line_t = now; s_lz_from = vp; s_lz_to = a; s_lz_clear = 0; gt_run(lz_line); }
+        if (s_lz_clear && dist3d(s_lz_to, a) < 0.1f) { s_fly_state = 0; *g = a; return 1; }
+        if (s_fly_state == 2 && s_fly_pos >= s_fly_n - 1 && s_fly_n > 0 && dist3d(vp, s_fly_pt[s_fly_n - 1]) < 7.0f) { *g = a; return 1; }      /* the last point: on to the place itself */
+    }
+    if (s_fly_state == 3) { if (rest) { *g = a; return 3; } have = 0; bad++; s_fly_state = 0; return -1; }
+    if (!s_fly_state || dist3d(s_fly_to, a) > 1.0f) { fly_begin(vp, a); return -1; }
+    return 9;
+}
 /* the next point of the flight; 0: none to be had yet (hover) */
 static int fly_way(V3 vp, DWORD now, V3 *g)
 {
@@ -261,9 +369,9 @@ static int fly_way(V3 vp, DWORD now, V3 *g)
         mode = !s_jl_open; hold = mode;
         if (mode != s_fly_mode) { s_fly_mode = mode; s_fly_state = 0; }
         static int dive, side, runs; static DWORD dive_t, rest_t;
-        static const float st[4][3] = { { 145, -40, 36 }, { 86, -45, 34 }, { 132, -36, 34 }, { 98, -36, 34 } };
+        static const float st[4][3] = { { 80, -40, 38 }, { 86, -45, 34 }, { 92, -42, 40 }, { 98, -36, 34 } };      /* never from over the Brutes' ledge (130, -36) */
         if (rest_t && s_my_sh > 0.95f) rest_t = 0;
-        if (hold && s_wz_n && s_scar_at.y < 0.0f && now - s_jl_t0 > 25000 && !rest_t) {      /* the Scarab shoots past the last of them for ever: down on it, over it and away, and from the other side again */
+        if (hold && s_wz_n && s_scar_at.y < 0.0f && (now - s_jl_t0 > 25000 || (s_wz_n == 1 && s_wz_hp < 0.4f)) && !rest_t) {      /* the Scarab shoots past the last of them for ever: down on it, over it and away, and from the other side again */
             if (s_my_sh < 0.35f) { rest_t = now; dive = 0; s_fly_state = 0; s_lurk_ok = 0; bot_log("[BOT] flight: hurt: out of their sight for a while\n"); }
             else if (!dive) {
                 V3 a = v3(st[side][0], st[side][1], st[side][2]);
@@ -285,14 +393,18 @@ static int fly_way(V3 vp, DWORD now, V3 *g)
             return 0;
         } else dive = 0;
         if (hold && !s_scar_there && !s_jl_gone && s_jl_i < JL_WAIT - 2 && now - s_jl_t0 < 420000) {      /* out of sight till the Scarab stands before the door */
-            static DWORD tried, life;
-            static int nw; if (life != s_jl_life || nw != !s_wz_n) { life = s_jl_life; nw = !s_wz_n; s_lurk_ok = 0; s_lurk_bn = 0; tried = 0; }
+            static DWORD tried, life; static int lurk_near;
+            static int nw; if (life != s_jl_life && life && s_lurk_ok && s_lurk_dn < 8 && lurk_near) { s_lurk_died[s_lurk_dn++] = s_lurk; bot_log("[BOT] flight: shot down at the hiding place %.0f %.0f %.0f: another from now on\n", s_lurk.x, s_lurk.y, s_lurk.z); }
+            lurk_near = 0;
+            if (life != s_jl_life || nw != !s_wz_n) { life = s_jl_life; nw = !s_wz_n; s_lurk_ok = 0; s_lurk_bn = 0; tried = 0; }
             if (!s_lurk_ok && now - tried > 4000) {
-                tried = now; s_lurk_vp = vp; if (!s_wz_n && s_scar_at.y < 5.0f && s_lurk_bn == 0) { s_lurk = v3(86.0f, -45.0f, 42.0f); s_lurk_ok = 1; } else gt_run(hide_look);
+                tried = now; s_lurk_vp = vp; if (!s_wz_n && s_scar_at.y < 5.0f && s_lurk_bn == 0) { s_lurk = v3(86.0f, -45.0f, 42.0f); s_lurk_ok = 1; } else if (s_lurk_bn == 0) { s_lurk = v3(s_sway[0][0], s_sway[0][1], s_sway[0][2]); s_lurk_ok = 1; }      /* far back over where the Scarab starts: the hidden places near the Wraiths are over the Brutes' ledge or shut in by rock (20 lives, 2026-12-29) */
+                else gt_run(hide_look);
                 bot_log("[BOT] flight: a place out of the Wraiths' sight: %s %.0f %.0f %.0f (of %d hidden ones)\n", s_lurk_ok ? "at" : "none", s_lurk.x, s_lurk.y, s_lurk.z, s_lurk_n);
                 s_fly_state = 0;
             }
             if (s_lurk_ok) {
+                lurk_near = dist3d(vp, s_lurk) < 14.0f;
                 if (dist3d(vp, s_lurk) < 7.0f) { *g = s_lurk; return 3; }
                 if (s_fly_state == 3) { bot_log("[BOT] flight: no way to that place\n"); if (s_lurk_bn < 8) s_lurk_bad[s_lurk_bn++] = s_lurk; s_lurk_ok = 0; s_fly_state = 0; tried = 0; return 0; }
                 if (!s_fly_state || dist3d(s_fly_to, s_lurk) > 1.0f) { fly_begin(vp, s_lurk); prog_t = 0; return 0; }
@@ -318,6 +430,8 @@ static int fly_way(V3 vp, DWORD now, V3 *g)
         }
     } else {
         V3 b0 = s_flights[s_fly_k].b0, b1 = s_flights[s_fly_k].b1;
+        int lz = lz_siege(vp, now, g);
+        if (lz) { if (s_fly_mode != 2) { s_fly_mode = 2; prog_t = 0; } if (lz < 0) { prog_t = 0; return 0; } if (lz == 9) goto on; return lz; }
         if (s_fly_clock && s_life_t > s_fly_clock) s_fly_clock = 0;
         if (!s_fly_clock && vp.x > b0.x && vp.x < b1.x && vp.y > b0.y && vp.y < b1.y && vp.z > b0.z && vp.z < b1.z) {
             s_fly_clock = now;
@@ -330,6 +444,16 @@ static int fly_way(V3 vp, DWORD now, V3 *g)
             if (!s_fly_state) { fly_begin(vp, s_flights[s_fly_k].hold); prog_t = 0; return 0; }
             goto on;
         }
+    }
+    if (s_fly_k >= 0 && !strcmp(s_flights[s_fly_k].map, "04a_gasgiant") && dist2d(vp, s_flights[s_fly_k].end) < 45.0f && vp.z > 52.0f) {
+        /* the allies' Phantom stands over the middle once the crew is dead: in from the side, onto the outer half, from 28 out so that it is not too steep */
+        static int in; static DWORD in_t, line_t; float sg = vp.x >= 0 ? 1.0f : -1.0f;
+        V3 e = s_flights[s_fly_k].end, l = v3(8.0f * sg, e.y, e.z), st = v3(28.0f * sg, e.y, e.z + 6.5f);
+        if (in && (now - in_t > 9000 || dist2d(vp, l) > 32.0f)) in = 0;
+        if (!in && dist3d(vp, st) < 6.0f) { in = 1; in_t = now; bot_log("[BOT] flight: in from the side, from %.0f %.0f %.0f\n", vp.x, vp.y, vp.z); }
+        if (in) { s_fly_end = l; *g = l; return 2; }
+        if (now - line_t > 500) { line_t = now; s_lz_from = vp; s_lz_to = st; s_lz_clear = 0; gt_run(lz_line); }
+        if (s_lz_clear && dist3d(s_lz_to, st) < 0.1f) { s_fly_end = l; s_fly_state = 0; *g = st; return 1; }
     }
     if ((s_fly_state == 2 && dist3d(vp, s_fly_end) < 9.0f && vp.z > s_fly_end.z - 1.0f) || (s_fly_state == 2 && s_fly_pos == s_fly_n - 1 && dist3d(vp, s_fly_pt[s_fly_n - 1]) < 6.0f)) { *g = s_fly_end; return 2; }
     if (!fly_stay() && dist2d(vp, s_flights[s_fly_k].end) < 15.0f && vp.z > s_flights[s_fly_k].end.z - 2.8f) {      /* over the landing: down to it */

@@ -774,6 +774,37 @@ int halo2_fps_current(int *auto_low)
 }
 #endif
 
+#if !defined(H2_DOWNLOADER) && defined(_WIN32)
+/* The program's own code, read into memory at the start (2026-12-29, a player's report). The game's functions are 34 MB
+ * of the exe, and the system fetches a part from the disk only when it first runs. On a hard disk that is a seek for
+ * each of about a thousand parts, all in the frame that needs them: 13 s without a frame when the first level loaded
+ * and 13 s more at its first tick, the game thread at 0 % on a function's first instruction. In one go, in order, it
+ * is a second or two. The Linux game: linux-game/app_linux.c. */
+static DWORD WINAPI code_read_ahead(void *arg)
+{
+    const volatile unsigned char *at, *end;
+    DWORD t0 = GetTickCount();
+    size_t n;
+    unsigned sum = 0;
+    typedef struct { void *addr; SIZE_T bytes; } Range;   /* WIN32_MEMORY_RANGE_ENTRY (Windows 8 on) */
+    typedef BOOL (WINAPI *PrefetchFn)(HANDLE, ULONG_PTR, Range *, ULONG);
+    const unsigned char *base = (const unsigned char *)GetModuleHandleW(NULL);
+    const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(base + ((const IMAGE_DOS_HEADER *)base)->e_lfanew);
+    PrefetchFn prefetch = (PrefetchFn)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "PrefetchVirtualMemory");
+    Range r;
+    at = base + nt->OptionalHeader.BaseOfCode;
+    end = at + nt->OptionalHeader.SizeOfCode;
+    r.addr = (void *)at; r.bytes = (SIZE_T)(end - at);
+    if (prefetch) prefetch(GetCurrentProcess(), 1, &r, 0);
+    (void)arg;
+    n = (size_t)(end - at);
+    for (; at < end; at += 4096) sum += *at;   /* what the call above left out */
+    fprintf(stderr, "[CODE] %u MB of program code read ahead in %lu ms%s\n", (unsigned)(n >> 20),
+            (unsigned long)(GetTickCount() - t0), sum ? "" : " (empty)");
+    return 0;
+}
+#endif
+
 int main(void)
 {
     void *xbe_data = NULL;
@@ -839,6 +870,12 @@ int main(void)
         if (frame && *frame && !getenv("RECOMP_FB_PARENT"))
             _putenv_s("RECOMP_FB_PARENT", frame);
     }
+#if !defined(H2_DOWNLOADER) && defined(_WIN32)
+    if (!h2_server_headless()) {   /* first, before the shaders and the maps want the disk */
+        HANDLE t = CreateThread(NULL, 0, code_read_ahead, NULL, 0, NULL);
+        if (t) CloseHandle(t);
+    }
+#endif
     {   /* Windows 11 throttles a process with no visible top-level window of
          * its own, which a process drawing inside the frame is: it ignores the
          * 1 ms timer resolution and runs on efficiency settings. CounterStrikeXB

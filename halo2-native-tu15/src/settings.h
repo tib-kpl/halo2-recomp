@@ -12,6 +12,7 @@ typedef struct Halo2Settings {
     int anisotropy;       /* 1=off, or 2/4/8/16 */
     int aa;               /* anti-aliasing: 0 off, 1 SMAA (high preset); replaced FXAA and MSAA (2026-11-26) */
     int widescreen;       /* 0 off (4:3), 1 auto (the monitor's shape), 2 16:9 (default), 3 16:10; at start */
+    int borders;          /* 0/1: a picture in place of the black bars (h2_borders.c, issue #94); default on; live */
     int hires_textures;   /* 0/1: load the hi-res pack in <game folder>\textures (default on); live */
     int mouse_aim;        /* 0/1: mouse turns the view (h2_mouse.c); off in Xbox Live */
     int mouse_sens;       /* percent, 10..500 */
@@ -36,6 +37,10 @@ typedef struct Halo2Settings {
                            * default off (the game's own, about 5 degrees below the middle); live */
     int language;         /* h2_lang.h's H2_LANG_*: the game's text (the console language it reads at start: next start)
                            * and the F1 menu's and Config.exe's (at once); settings.ini [display] language=en|ja|de|... */
+    int bot_difficulty;   /* how well the bots play (h2_bot.c): 0 auto (each bot's learned level, default), 1 easy,
+                           * 2 normal, 3 heroic, 4 legendary, 5 mythic, 6 mixed (easy to mythic); live (bots in a match
+                           * draw again); the F1 menu only; with H2_BOT_DIFFICULTY_FILE shared with the other programs
+                           * on this PC; [gameplay] bot_difficulty */
     int xlinkkai;         /* 0/1: System Link also through XLink Kai when it runs on this PC (the toolkit's DDS client,
                            * nvnet_link.c); default on; live; settings.ini [network] xlinkkai */
     int public_server;    /* 0/1: list the public online servers (h2_public_servers.h) in System Link's Available
@@ -58,6 +63,9 @@ typedef struct Halo2Settings {
 /* The frame rate the game targets now (main.c): 60 or 30. With the Auto
  * setting, *auto_low says it went to 30 because this PC could not hold 60. */
 int halo2_fps_current(int *auto_low);
+
+/* The F1 menu opens: s_cur's Bot difficulty from the bots' level now (the shared file may have changed it). */
+void halo2_settings_bot_difficulty_now(void);
 
 /* Settings live in the install folder: <install>\SaveData\settings.ini
  * (the folder that holds build-ninja\). An older %LOCALAPPDATA% copy is
@@ -107,6 +115,16 @@ int  halo2_settings_apply(const Halo2Settings *s, int save);
 
 void halo2_gpu_apply_live(const Halo2Settings *s);
 void halo2_settings_pump(void);
+
+/* Settings changed outside this program while it runs (Config.exe, the window program's F11, a text editor): the
+ * overlay calls this about twice a second. What changed in settings.ini since this program last read or wrote it is
+ * applied as the F1 menu applies it, and copied into edit too (the open menu's values); what this program changed
+ * since stays. Returns how many settings changed. */
+int halo2_settings_follow_file(Halo2Settings *edit);
+/* 1 once after path was written by anyone and then left alone for one call (never half a save); seen is the caller's,
+ * 0 at first, when it answers 1 for the file as it is. */
+typedef struct { unsigned long long seen, last; } H2FileWatch;
+int h2_file_changed(const char *path, H2FileWatch *w);
 const char *halo2_settings_last_apply(void);
 
 #endif

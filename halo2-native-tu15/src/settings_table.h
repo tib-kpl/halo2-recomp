@@ -3,7 +3,7 @@
 #define H2_SETTINGS_TABLE_H
 
 enum { SU_TAB_DISPLAY, SU_TAB_GRAPHICS, SU_TAB_GAMEPLAY, SU_TAB_NETWORK, SU_TAB_AUDIO, SU_TAB_CONTROLLER, SU_TAB_CONTROLS, SU_TAB_COUNT };
-enum { SU_SCALE, SU_FULLSCREEN, SU_VSYNC, SU_FRAME_RATE, SU_WIDESCREEN, SU_AA, SU_ANISOTROPY, SU_HIRES, SU_SMOOTH, SU_MOTION_BLUR, SU_DRAW_DISTANCE, SU_FOV, SU_CROSSHAIR, SU_BUTTON_PROMPTS, SU_LANGUAGE, SU_XLINKKAI, SU_PUBLIC_SERVER, SU_SYSLINK, SU_SPEAKERS, SU_REVERB, SU_VOL_MASTER, SU_VOL_MUSIC, SU_VOL_DIALOGUE, SU_VOL_EFFECTS, SU_VOL_AMBIENT, SU_MIC_MODE, SU_MIC_VOLUME, SU_MIC_AUTO, SU_MIC_NOISE, SU_PAD_JUMP, SU_PAD_MELEE, SU_PAD_ACTION, SU_PAD_SWITCH, SU_PAD_GRENADE_TYPE, SU_PAD_LIGHT, SU_PAD_FIRE, SU_PAD_GRENADE, SU_PAD_CROUCH, SU_PAD_ZOOM, SU_PAD_SCORE, SU_PAD_PAUSE, SU_PAD_STICKS, SU_MOUSE_AIM, SU_MOUSE_SENS, SU_MOUSE_INVERT, SU_CROUCH_TOGGLE, SU_ZOOM_HOLD, SU_VIBRATION, SU_GYRO_AIM, SU_GYRO_SENS, SU_GYRO_INVERT_X, SU_GYRO_INVERT_Y, SU_COUNT };
+enum { SU_SCALE, SU_FULLSCREEN, SU_VSYNC, SU_FRAME_RATE, SU_WIDESCREEN, SU_BORDERS, SU_AA, SU_ANISOTROPY, SU_HIRES, SU_SMOOTH, SU_MOTION_BLUR, SU_DRAW_DISTANCE, SU_FOV, SU_CROSSHAIR, SU_BUTTON_PROMPTS, SU_LANGUAGE, SU_BOT_DIFFICULTY, SU_XLINKKAI, SU_PUBLIC_SERVER, SU_SYSLINK, SU_SPEAKERS, SU_REVERB, SU_VOL_MASTER, SU_VOL_MUSIC, SU_VOL_DIALOGUE, SU_VOL_EFFECTS, SU_VOL_AMBIENT, SU_MIC_MODE, SU_MIC_VOLUME, SU_MIC_AUTO, SU_MIC_NOISE, SU_PAD_JUMP, SU_PAD_MELEE, SU_PAD_ACTION, SU_PAD_SWITCH, SU_PAD_GRENADE_TYPE, SU_PAD_LIGHT, SU_PAD_FIRE, SU_PAD_GRENADE, SU_PAD_CROUCH, SU_PAD_ZOOM, SU_PAD_SCORE, SU_PAD_PAUSE, SU_PAD_STICKS, SU_MOUSE_AIM, SU_MOUSE_SENS, SU_MOUSE_INVERT, SU_CROUCH_TOGGLE, SU_ZOOM_HOLD, SU_VIBRATION, SU_GYRO_AIM, SU_GYRO_SENS, SU_GYRO_INVERT_X, SU_GYRO_INVERT_Y, SU_COUNT };
 
 #endif
 
@@ -20,6 +20,8 @@ static const char *const su_txt_frame_rate[] = { "Auto", "60 fps", "30 fps" };
 static const int su_val_frame_rate[] = { 0, 1, 2 };
 static const char *const su_txt_widescreen[] = { "Off (4:3)", "Auto (monitor)", "16:9", "16:10", "21:9" };
 static const int su_val_widescreen[] = { 0, 1, 2, 3, 4 };
+static const char *const su_txt_borders[] = { "Off", "On" };
+static const int su_val_borders[] = { 0, 1 };
 static const char *const su_txt_aa[] = { "Off", "SMAA" };
 static const int su_val_aa[] = { 0, 1 };
 static const char *const su_txt_anisotropy[] = { "Off", "2x", "4x", "8x", "16x" };
@@ -38,6 +40,8 @@ static const char *const su_txt_crosshair[] = { "Off", "On" };
 static const int su_val_crosshair[] = { 0, 1 };
 static const char *const su_txt_button_prompts[] = { "Match device", "Xbox", "PlayStation 4", "PlayStation 5", "Switch Pro", "Joy-Con", "Keyboard" };
 static const int su_val_button_prompts[] = { 0, 1, 2, 5, 3, 6, 4 };
+static const char *const su_txt_bot_difficulty[] = { "Auto", "Easy", "Normal", "Heroic", "Legendary", "Mythic", "Mixed" };
+static const int su_val_bot_difficulty[] = { 0, 1, 2, 3, 4, 5, 6 };
 static const char *const su_txt_xlinkkai[] = { "Off", "On" };
 static const int su_val_xlinkkai[] = { 0, 1 };
 static const char *const su_txt_public_server[] = { "Off", "On" };
@@ -124,6 +128,8 @@ const SuRow su_rows[SU_COUNT] = {
       "Auto plays at 60 fps and drops to 30 if this PC can't keep up. Xbox Live games run at 30." },
     { SU_TAB_DISPLAY, "Widescreen", "display", "widescreen", 5, su_txt_widescreen, su_val_widescreen, 2, 1, 1,
       "Widens the 3D view; the HUD and menus keep their shape. Online with Xbox consoles it shows at most 16:9, as an Xbox does." },
+    { SU_TAB_DISPLAY, "Borders", "display", "borders", 2, su_txt_borders, su_val_borders, 1, 0, 1,
+      "Fills the space that would be black when the picture's shape is not the screen's. For a picture of your own, see README.txt in the game's borders folder." },
     { SU_TAB_GRAPHICS, "Anti-aliasing", "display", "aa", 2, su_txt_aa, su_val_aa, 1, 0, 1,
       "SMAA smooths jagged edges at little cost." },
     { SU_TAB_GRAPHICS, "Anisotropic filter", "display", "anisotropy", 5, su_txt_anisotropy, su_val_anisotropy, 0, 0, 0,
@@ -144,6 +150,8 @@ const SuRow su_rows[SU_COUNT] = {
       "The buttons shown in the game's text and the controller pictures. Match device follows what you used last." },
     { SU_TAB_GAMEPLAY, "Language", "display", "language", H2_LANG_COUNT, NULL, NULL, 0, 1, 1,
       "The game's text and these menus. The menus change at once, the game at its next start." },
+    { SU_TAB_GAMEPLAY, "Bot difficulty", "gameplay", "bot_difficulty", 7, su_txt_bot_difficulty, su_val_bot_difficulty, 0, 0, 0,
+      "How well your bots (Y) play. Auto learns as you beat them; on the other levels they stop learning to fight. Mythic reacts faster than a person, Mixed draws Easy to Mythic." },
     { SU_TAB_NETWORK, "XLink Kai", "network", "xlinkkai", 2, su_txt_xlinkkai, su_val_xlinkkai, 1, 0, 1,
       "System Link over the internet through XLink Kai, while it runs on this PC. Kai games follow Xbox Live's rules." },
     { SU_TAB_NETWORK, "Public server", "network", "public_server", 2, su_txt_public_server, su_val_public_server, 1, 0, 1,

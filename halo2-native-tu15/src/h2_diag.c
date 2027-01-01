@@ -74,6 +74,14 @@ static int server_line(const char *s, size_t n)
     static const char *const keys[] = { "[NVNET]", "[NAT]", "[CRASH]", "[FREEZE]", "[FATAL]" };
     return has_key(s, n, keys, sizeof keys / sizeof keys[0], 16);
 }
+/* The Linux game in a terminal: only what went wrong is shown there, the rest is in the log file (issue #100). With
+ * --verbose (H2_VERBOSE=1), or when the output goes to a file or a pipe (RecompLauncher, tests), all of it. */
+static int s_quiet;
+static int trouble_line(const char *s, size_t n)
+{
+    static const char *const keys[] = { "[CRASH]", "[FATAL]", "[FREEZE]" };
+    return has_key(s, n, keys, sizeof keys / sizeof keys[0], 16);
+}
 static int terminal_line(const char *s, size_t n)
 {
     static const char *const keys[] = { "[SERVER]", "[CRASH]", "[FATAL]", "[BUILD]", "ERROR" };
@@ -82,7 +90,7 @@ static int terminal_line(const char *s, size_t n)
 static void emit(const char *line, size_t n)
 {
     if (s_server_tee && server_line(line, n)) s_server_tee(line, n);
-    if (s_orig_fd >= 0 && (!s_server_tee || terminal_line(line, n))) { ssize_t r = write(s_orig_fd, line, n); (void)r; }
+    if (s_orig_fd >= 0 && (s_server_tee ? terminal_line(line, n) : !s_quiet || trouble_line(line, n))) { ssize_t r = write(s_orig_fd, line, n); (void)r; }
     if (s_log_fd < 0) return;
     if (s_file_bytes > LOG_CAP && !important(line, n)) {
         if (!s_capped) {
@@ -207,6 +215,15 @@ void h2_diag_start_log(void)
     { int i; for (i = 0; path[i]; i++) if (path[i] == '\\') path[i] = '/'; }
     s_log_fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     s_orig_fd = dup(2);         /* also the Linux game's language restart (app_linux.c restart_exec) */
+#if defined(H2_LINUX_GAME) && !defined(__ANDROID__)
+    s_quiet = s_orig_fd >= 0 && isatty(s_orig_fd) && !(getenv("H2_VERBOSE") && getenv("H2_VERBOSE")[0] == '1');
+    if (s_quiet) {
+        char hello[MAX_PATH + 160];
+        int hn = snprintf(hello, sizeof hello, "Halo 2 Recomp %s. The log is in %s (--verbose shows it here).\n",
+                          H2N_VERSION, path);
+        if (hn > 0) { ssize_t r = write(s_orig_fd, hello, (size_t)hn < sizeof hello ? (size_t)hn : sizeof hello - 1); (void)r; }
+    }
+#endif
     if (pipe(pfd) == 0) {
         s_pipe_rd = pfd[0];
         dup2(pfd[1], 1);
@@ -804,6 +821,7 @@ static const char *screen_name(uint32_t id)
  * other screen ends it (the companion bot's add-bot key, h2_bot.c) */
 volatile LONG g_h2_profile_screen;
 volatile LONG g_h2_screen_id, g_h2_screen_seq;   /* the last screen opened, and a count of them */
+volatile LONG g_h2_screen_prev = -1;             /* the one before it */
 
 void h2_mouse_screen_opened(uint32_t id);
 void h2_maps_link_list(void);            /* h2_maps.c */
@@ -817,6 +835,7 @@ void h2_diag_screen(uint32_t id, uint32_t arg2)
     (void)arg2;
     if (id == 30) g_h2_profile_screen = 1;
     else if (id != 10 && id != 7 && id != 167) g_h2_profile_screen = 0;   /* 7: its "Sign out?" box; 167: the name keyboard */
+    g_h2_screen_prev = g_h2_screen_id;
     g_h2_screen_id = (LONG)id;
     h2_mouse_screen_opened(id);   /* h2_mouse.c: the START menu (195) holds the mouse back while it lives */
     InterlockedIncrement(&g_h2_screen_seq);

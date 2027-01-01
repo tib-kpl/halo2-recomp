@@ -110,6 +110,9 @@ static int s_lang_asked = -1;   /* the language the player already said NO to */
  * answers this game (user, 2026-12-28: the public server was missing from the list with nothing to say why) */
 static int s_link_running = -1; /* the System Link choice the game started with (1: Xbox and xemu) */
 static int s_link_asked = -1;   /* the choice the player already said NO to */
+/* and before Bot difficulty leaves Auto (user, 2026-12-29): on a fixed level the bots stop learning to fight. The
+ * level asked about, 0 none; YES sets it, NO leaves Auto; both go back to the F1 menu. */
+static int s_diff_ask;
 static char s_status[256];
 static Halo2Settings s_edit;
 static int link_changed(void) { return s_link_running >= 0 && s_edit.syslink_consoles != s_link_running && syslink_shown(); }
@@ -130,8 +133,10 @@ static UiHit s_hits[160];                                              /* CONTRO
 static int s_nhits;
 static RECT s_quit_r[2];                                               /* NO, YES */
 
-/* The game's frame rate in the top-left corner of the picture (settings.ini [display] show_fps=1, or
- * RECOMP_DEBUG_FPS=1, set by the dev launchers; debug and capture builds only since 1.2.7),
+/* The game's frame rate in the top-left corner of the picture: settings.ini [display] fps_counter=1, typed in by hand,
+ * no menu or settings program has it (the user, 2026-12-29). Debug and capture builds also take show_fps=1 or
+ * RECOMP_DEBUG_FPS=1 (the dev launchers); players' files may still hold a show_fps=1 from the menu of 1.2.6 and older,
+ * so a player build does not read that one. It is
  * updated twice a second -- green at 55+, yellow at 28+, red below. A small
  * layered window of its own, under the F1 menu, letting the mouse through. */
 extern uint32_t halo2_gpu_flip_count(void);
@@ -237,15 +242,19 @@ static void fps_tick(void)
 
 static void fps_create(HINSTANCE inst)
 {
-#if defined(H2_RELEASE) && !defined(H2_BUGCAPTURE)
-    (void)inst;         /* a player build has no counter */
-#else
-    const char *e = getenv("RECOMP_DEBUG_FPS");
     char ini[MAX_PATH];
+    int on;
     WNDCLASSA wc;
     ini[0] = 0;
     halo2_settings_ini_path(ini, sizeof ini);
-    if (!(e && e[0] == '1') && !(ini[0] && GetPrivateProfileIntA("display", "show_fps", 0, ini)))
+    on = ini[0] && GetPrivateProfileIntA("display", "fps_counter", 0, ini) == 1;
+#if !defined(H2_RELEASE) || defined(H2_BUGCAPTURE)
+    {
+        const char *e = getenv("RECOMP_DEBUG_FPS");
+        if ((e && e[0] == '1') || (ini[0] && GetPrivateProfileIntA("display", "show_fps", 0, ini))) on = 1;
+    }
+#endif
+    if (!on)
         return;
     memset(&wc, 0, sizeof wc);
     wc.lpfnWndProc = DefWindowProcA;
@@ -255,7 +264,6 @@ static void fps_create(HINSTANCE inst)
     s_fps_hwnd = CreateWindowExA(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW,
                                  "Halo2NativeFps", "FPS", WS_POPUP, 0, 0, 16, 16, s_game, NULL, inst, NULL);
     fprintf(stderr, "[OVERLAY] FPS counter %s\n", s_fps_hwnd ? "on" : "could not be created");
-#endif
 }
 
 /* Notices (co-op: the other player left, the games went out of sync): one line of text in a dark box at the top
@@ -997,10 +1005,12 @@ static int s_vote_sel;
 static RECT s_vote_r[H2_VOTE_MAX];
 #endif
 
+static void diff_answer(int yes);   /* the bot difficulty question (below) */
 static void close_overlay(void)
 {
     if (s_mode == MODE_NONE)
         return;
+    if (s_mode == MODE_QUIT && s_diff_ask) { diff_answer(0); return; }
 #ifndef H2_DOWNLOADER
     if (s_mode == MODE_QUIT && s_maps_kind) { h2_maps_answer(s_maps_kind, 0); s_maps_kind = 0; }
 #endif
@@ -1196,6 +1206,7 @@ static void open_quit(void)
     if (s_mode == MODE_NONE)
         pause_on();
     s_quit_yes = 0;
+    s_diff_ask = 0;
     s_maps_kind = 0;
     s_restart_prompt = 0;
     InterlockedExchange(&s_listen, 0);
@@ -1232,6 +1243,29 @@ static void maps_tick(void)
     fprintf(stderr, "[OVERLAY] this server's maps: asking\n");
 }
 #endif
+
+/* BOT DIFFICULTY: asked as the row leaves Auto (nudge) */
+static void diff_ask(int level)
+{
+    s_diff_ask = level;
+    s_quit_yes = 0;
+    s_restart_prompt = 0;
+    InterlockedExchange(&s_mode, MODE_QUIT);
+    pointer_to_menu();
+    layout_overlay(s_game);
+    fprintf(stderr, "[OVERLAY] bot difficulty %d: asking, the bots stop learning to fight\n", level);
+}
+static void diff_answer(int yes)
+{
+    if (yes) {
+        su_set(&s_edit, SU_BOT_DIFFICULTY, s_diff_ask);
+        halo2_settings_apply(&s_edit, 1);
+    }
+    fprintf(stderr, "[OVERLAY] bot difficulty %d: %s\n", s_diff_ask, yes ? "yes" : "no, still auto");
+    s_diff_ask = 0;
+    InterlockedExchange(&s_mode, MODE_SET);
+    layout_overlay(s_game);
+}
 
 /* RESTART GAME: asked when the F1 menu closes after a language change (close_overlay). YES is the default here. */
 static void open_restart(void)
@@ -1278,6 +1312,7 @@ static void vote_tick(void)
  * ended; without a frame (H2_NO_FRAME) a new copy is started now. */
 static void prompt_yes(void)
 {
+    if (s_diff_ask) { diff_answer(1); return; }
 #ifndef H2_DOWNLOADER
     if (s_maps_kind) {
         int kind = s_maps_kind;
@@ -1331,6 +1366,7 @@ static void prompt_yes(void)
  * start). */
 static void prompt_no(void)
 {
+    if (s_diff_ask) { diff_answer(0); return; }
     s_restart_prompt = 0;
     close_overlay();
 }
@@ -1348,6 +1384,8 @@ static void open_settings(void)
     char root[MAX_PATH];
     if (s_mode == MODE_NONE)
         pause_on();
+    s_diff_ask = 0;
+    halo2_settings_bot_difficulty_now();   /* a level set elsewhere since (a server's web page, the launcher) */
     halo2_settings_copy(&s_edit);
     if (s_lang_running < 0)
         s_lang_running = s_edit.language;   /* the first open: what the game loaded at its start */
@@ -1367,6 +1405,39 @@ static void open_settings(void)
     pointer_to_menu();
     layout_overlay(s_game);
     fprintf(stderr, "[OVERLAY] settings\n");
+}
+
+/* Config.exe (or the window program's F11) saved while the game runs: its changes are taken, and an open menu shows
+ * them, so the menu's next change no longer writes the old values back over them. */
+static void settings_follow_tick(void)
+{
+    static DWORD last;
+    static H2FileWatch keys;
+    static int keys_known;
+    char root[MAX_PATH], path[MAX_PATH];
+    DWORD now = GetTickCount();
+    if (now - last < 500)
+        return;
+    last = now;
+    if (s_lang_running < 0)
+        s_lang_running = halo2_settings_get()->language;      /* what the game loaded at its start */
+    if (s_link_running < 0)
+        s_link_running = halo2_settings_get()->syslink_consoles;
+    halo2_settings_follow_file(&s_edit);
+    halo2_install_root(root, sizeof root);
+    h2_data_path(root, "keymap.ini", path, sizeof path);
+    if (!keys_known) {                        /* the keys as the game loaded them; no file yet: any is news */
+        keys_known = 1;
+        h2_file_changed(path, &keys);
+        h2_file_changed(path, &keys);
+        return;
+    }
+    if (!h2_file_changed(path, &keys))
+        return;
+    if (s_mode == MODE_SET && !s_listen)      /* this menu's own saves come by here too: the same keys again */
+        kb_load(root, &s_map);
+    h2_mouse_binds_changed();
+    fprintf(stderr, "[OVERLAY] key map read again\n");
 }
 
 static int clamp_to(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -1491,6 +1562,16 @@ static void value_text(int id, char *out, size_t n)
         snprintf(out, n, "%s", !s_edit.xlinkkai ? "Off"
                              : nvlink_kai_status(NULL, 0) == 2 ? "On: connected" : "On: not running");
         return;
+    case SU_BOT_DIFFICULTY: {          /* a list of some levels (a server.ini's) at Mixed's place: those levels */
+        extern volatile int g_h2_bot_difficulty;
+        int m = g_h2_bot_difficulty & 0x3E, i;
+        size_t at = 0;
+        if (s_edit.bot_difficulty != 6 || m == 0x3E || !(m & (m - 1))) break;
+        out[0] = 0;
+        for (i = 1; i <= 5 && at < n; i++)
+            if (m & (1 << i)) at += (size_t)snprintf(out + at, n - at, "%s%s", at ? ", " : "", T(su_text(id, i)));
+        return;
+    }
     }
     snprintf(out, n, "%s", su_text(id, su_get(&s_edit, id)));
 }
@@ -1527,6 +1608,11 @@ static void nudge(int item, int dir)
         return;
     if (row_off(id) || (id == SU_HIRES && !hires_installed()))
         return;                                  /* greyed, or no pack yet: nothing to step (the help box says why) */
+    if (id == SU_BOT_DIFFICULTY && !su_get(&s_edit, id)) {
+        int level = su_step(id, 0, dir);
+        if (level) diff_ask(level);              /* off Auto: only after a YES */
+        return;
+    }
     su_set(&s_edit, id, su_step(id, su_get(&s_edit, id), dir));
     if (id == SU_LANGUAGE)
         h2_tr_set(s_edit.language);              /* this menu at once; the game's text at the next start */
@@ -1810,17 +1896,22 @@ static void draw_quit(HDC hdc, int w, int h, RECT *box)
     if (s_maps_kind) { BTN[0] = "NOT NOW"; BTN[1] = s_maps_kind == 2 ? "ADD FROM DISC" : "DOWNLOAD"; bbw = 230; }
     if ((float)h / 640.0f < sc) sc = (float)h / 640.0f;
     ui_fonts_make(&f, sc);
-    bw = ui_px(&f, s_maps_kind ? 620 : 440);
-    bh = ui_px(&f, s_maps_kind ? 300 : 210);
+    bw = ui_px(&f, s_maps_kind ? 620 : s_diff_ask ? 560 : 440);
+    bh = ui_px(&f, s_maps_kind ? 300 : s_diff_ask ? 250 : 210);
     SetRect(box, (w - bw) / 2, (h - bh) / 2, (w - bw) / 2 + bw, (h - bh) / 2 + bh);
     ui_chamfer(hdc, box, ui_px(&f, 22), RGB(6, 24, 54), RGB(70, 140, 214));
     SetRect(&band, box->left + ui_px(&f, 10), box->top + ui_px(&f, 10),
             box->right - ui_px(&f, 10), box->top + ui_px(&f, 62));
-    ui_header(hdc, &f, &band, s_maps_kind ? s_maps_title : s_restart_prompt ? "RESTART GAME" : "QUIT GAME", NULL, 0, 0, 0, 0, NULL);
+    ui_header(hdc, &f, &band, s_maps_kind ? s_maps_title : s_diff_ask ? "BOT DIFFICULTY" : s_restart_prompt ? "RESTART GAME" : "QUIT GAME", NULL, 0, 0, 0, 0, NULL);
     if (s_maps_kind) {
         SetRect(&msg, box->left + ui_px(&f, 28), band.bottom + ui_px(&f, 12), box->right - ui_px(&f, 28),
                 box->bottom - ui_px(&f, 74));
         ui_text(hdc, f.body, RGB(242, 246, 251), &msg, s_maps_msg, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
+    } else if (s_diff_ask) {
+        SetRect(&msg, box->left + ui_px(&f, 28), band.bottom + ui_px(&f, 10), box->right - ui_px(&f, 28),
+                box->bottom - ui_px(&f, 72));
+        ui_text(hdc, f.body, RGB(242, 246, 251), &msg, "Bots stop learning to fight on a fixed level: their skill does not grow until you go back to Auto. What they have learned is kept. Use this level?",
+                DT_CENTER | DT_WORDBREAK);
     } else if (s_restart_prompt) {
         SetRect(&msg, box->left + ui_px(&f, 20), band.bottom + ui_px(&f, 4), box->right - ui_px(&f, 20),
                 band.bottom + ui_px(&f, 72));
@@ -2590,6 +2681,7 @@ static LRESULT CALLBACK overlay_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         maps_tick();
         vote_tick();
 #endif
+        settings_follow_tick();
         fps_tick();
         note_tick();
         feed_tick();

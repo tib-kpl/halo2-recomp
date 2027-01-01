@@ -52,8 +52,8 @@ final class SettingsMenu extends Dialog {
     }
     /* each page's rows in order; a setting that is on none of them goes to Game */
     private static final String[][] ROWS = {
-        { "resolution", "frame_rate", "show_fps", "hires_textures", "texture_pack", "vulkan_driver" },
-        { "fov", "center_crosshair", "motion_blur", "cutscene_fill", "language", "voice_pack", "add_maps", "bot" },
+        { "resolution", "widescreen", "borders", "frame_rate", "show_fps", "hires_textures", "texture_pack", "vulkan_driver" },
+        { "fov", "center_crosshair", "motion_blur", "cutscene_fill", "language", "voice_pack", "add_maps", "report", "bot" },
         { "button_prompts", "touch_controls", "touch_layout", "touch_opacity", "touch_size", "touch_look", "touch_double_tap",
           "gyro_aim", "gyro_sens", "gyro_invert_x", "gyro_invert_y" },
         { "pad_jump", "pad_melee", "pad_action", "pad_switch", "pad_grenade_type", "pad_light",
@@ -109,6 +109,8 @@ final class SettingsMenu extends Dialog {
     private static String label(String key) {
         switch (key) {
         case "resolution": return "Resolution";
+        case "widescreen": return "Widescreen";
+        case "borders": return "Borders";
         case "frame_rate": return "Frame rate";
         case "hires_textures": return "Hi-res textures";
         case "fov": return "Field of view";
@@ -165,6 +167,9 @@ final class SettingsMenu extends Dialog {
         case "resolution": return "How sharp the 3D view is. 1x: the Xbox's own size made wider (fastest). Match display: "
                 + "as sharp as this screen; costs more GPU, and the game steps down by itself if the GPU falls behind. 2x and 4x: "
                 + "drawn larger than the screen and scaled down (smoother edges; 4x is very heavy).";
+        case "widescreen": return "The shape of the picture. Match display fills this screen; "
+                + "the other shapes leave space where it is wider or taller. Changes the next time the game starts.";
+        case "borders": return "Fills the space that would be black when the picture's shape is not the screen's. For a picture of your own, see README.txt in the game's borders folder.";
         case "frame_rate": return "60 fps is twice as smooth as the game's own 30. Auto plays at 60 and changes to 30 if this "
                 + "device cannot keep up. 30 saves battery.";
         case "hires_textures": return "On: the texture pack's sharper textures (the pack goes in the game's "
@@ -208,6 +213,10 @@ final class SettingsMenu extends Dialog {
         if (isPad(r)) return tr(PAD[r.value & 15]);
         switch (r.key) {
         case "resolution": return r.value == 3 ? "4x" : r.value == 2 ? "2x" : r.value != 0 ? tr("Match display") : "1x";
+        case "widescreen": {
+            final String[] names = { "Off (4:3)", "Match display", "16:9", "16:10", "21:9" };
+            return r.value >= 0 && r.value < names.length ? tr(names[r.value]) : "?";
+        }
         case "frame_rate": return r.value == 2 ? tr("Auto") : r.value != 0 ? "60 fps" : "30 fps";
         case "bot": return r.value != 0 ? tr("Yes") : tr("No");
         case "language": {
@@ -232,7 +241,7 @@ final class SettingsMenu extends Dialog {
         return !r.action && r.lo == 0 && r.hi == 1 && !r.key.equals("resolution") && !r.key.equals("frame_rate");
     }
     private static boolean isSlider(Row r) {
-        return !r.action && !isPad(r) && r.step > 0 && (r.hi - r.lo) / r.step >= 4 && !r.key.equals("button_prompts") &&
+        return !r.action && !isPad(r) && r.step > 0 && (r.hi - r.lo) / r.step >= 4 && !r.key.equals("button_prompts") && !r.key.equals("widescreen") &&
                !r.key.equals("language");
     }
 
@@ -303,6 +312,9 @@ final class SettingsMenu extends Dialog {
         addAction("add_maps", "Add maps",
                 "More multiplayer maps from your own files: the Map Pack disc, the Halo 2 for Windows Vista disc (Uplift and "
                 + "District), a maps ZIP, or a folder of maps. Your saves and settings stay as they are.");
+        addAction("report", "Report a problem",
+                "One file with the game's newest logs, crash details and settings, to share or to attach to a GitHub report. Nothing is "
+                + "sent until you send it.");
         addAction("texture_pack", "Hi-res texture pack",
                 TexturePackJob.scale() == 4
                 ? "Downloads the hi-res texture pack from GitHub: the PC's full 4x pack, which this device can show; about "
@@ -644,6 +656,7 @@ final class SettingsMenu extends Dialog {
             for (Row p : s) if (isPad(p)) set(p, PAD_DEFAULTS[i++]);
         } else if (r.key.equals("voice_pack")) { dismiss(); mAct.openVoices(); }
         else if (r.key.equals("add_maps")) { dismiss(); mAct.openMaps(); }
+        else if (r.key.equals("report")) { dismiss(); mAct.openReport(); }
         else if (r.key.equals("xbox_live")) { dismiss(); mAct.openIdentity(); }
         else if (r.key.equals("texture_pack")) {
             if (TexturePackJob.state == TexturePackJob.RUNNING) {
