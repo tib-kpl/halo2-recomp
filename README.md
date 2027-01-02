@@ -103,6 +103,9 @@ Vulkan; from 1.2.2). Make it executable (`chmod +x`, or Properties > Permissions
   themselves. It can also add Halo 2 to the application menu and to Steam (Library >
   Non-Steam, with its artwork), and install the hi-res texture pack. With no desktop it installs
   into its own folder with no questions; `--help` lists the options.
+- **Portable folder** (from the release after 1.2.9): make a folder beside the AppImage, named like it plus `.home`
+  (`Halo2-Recomp-1.2.9-x86_64.AppImage.home`). Setup then puts the game, its saves, settings and textures in there, and
+  the game starts from there.
 - **Halo 2 Settings** (from 1.2.5): what `config.exe` is on Windows, in the application menu: all settings, the
   controls, the Xbox Live identity, the Map Pack and Vista discs, and the Map Pack's bonus videos. The AppImage's
   `--settings` opens it too. On a Steam Deck it is in Desktop Mode only; Setup does not add it to Steam.
@@ -529,7 +532,8 @@ playlist. Players join it from **System Link** like any game, including xemu, Xb
   [linux-server/docker/README.md](halo2-native-tu15/linux-server/docker/README.md).
 - Settings are in `server\server.ini` (`data/server.ini` on Linux): `[server]` name,
   `min_players`, `start_delay`, `countdown`, `shuffle`, `bots` (0-3 bots that fill the lobby
-  and leave to make room, up to `bot_limit`) and a `[playlist]` of
+  up to `bot_limit` players and leave as people join, also during a match), `min_with_bots`
+  (1: bots count for `min_players`) and a `[playlist]` of
   `<n>=<game type> | <map> [| score=N] [| time=M]` lines.
 - **More bots** than one copy's four: a second server with `join=1` in `[server]` is a player, not a
   host. It joins the first System Link game listed with its bots (`bots=4`: its own player is one
